@@ -1,0 +1,14 @@
+# Local runtime database & sandbox apps (never ship personal machine paths to other users)
+data/gitstore.db
+data/*.db-journal
+data/*.db-wal
+installed_apps/
+__pycache__/
+backend/__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+build/
+dist/
+.env
+tests/__pycache__/

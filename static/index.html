@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitStore · 开源一键装 — 像应用商店一样玩转 GitHub</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">
+          <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+            <rect width="32" height="32" rx="9" fill="url(#gLogo)"/>
+            <path d="M16 7L24 11.5V20.5L16 25L8 20.5V11.5L16 7Z" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M16 12V20M12.5 16.5L16 20L19.5 16.5" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+            <defs>
+              <linearGradient id="gLogo" x1="0" y1="0" x2="32" y2="32">
+                <stop stop-color="#6366F1"/>
+                <stop offset="1" stop-color="#06B6D4"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">GitStore</div>
+          <div class="brand-sub" data-i18n="brand_sub">开源一键装 · App Store</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item active" data-view="discover">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+          <span data-i18n="nav_discover">发现与榜单</span>
+        </button>
+        <button class="nav-item" data-view="collections">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span data-i18n="nav_collections">装机专题合集</span>
+        </button>
+        <button class="nav-item" data-view="installed">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span data-i18n="nav_installed">已安装管理</span>
+          <span class="nav-badge" id="navInstalledCount">0</span>
+        </button>
+        <button class="nav-item" data-view="env">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
+          <span data-i18n="nav_env">本机环境体检</span>
+        </button>
+        <button class="nav-item" data-view="votes">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+          <span data-i18n="nav_votes">我的收藏 & 催更</span>
+          <span class="nav-badge" id="navBookmarkCount">0</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span data-i18n="nav_settings">加速与设置</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="env-mini-card" id="sidebarEnvCard" title="点击查看详细环境体检">
+          <div class="env-mini-top">
+            <span class="dot-online"></span>
+            <span id="sidebarOsText">正在体检本机...</span>
+          </div>
+          <div class="env-mini-sub" id="sidebarToolText">检测 Python / Git / GPU 中</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <main class="main-content">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <form class="search-box" id="globalSearchForm">
+          <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input
+            type="text"
+            id="globalSearchInput"
+            placeholder="搜索 GitHub 全站开源项目、中文场景（如 PDF / AI绘图），或直接粘贴 GitHub 仓库链接..."
+            autocomplete="off"
+          />
+          <button type="button" class="search-clear hidden" id="searchClearBtn" title="清除搜索">✕</button>
+          <button type="submit" class="btn btn-primary btn-sm" data-i18n="search_btn">全站搜索</button>
+        </form>
+
+        <div class="topbar-actions">
+          <div class="lang-switcher" title="切换界面语言与项目自动翻译目标语言">
+            <span>🌐</span>
+            <select id="uiLangSelect" class="lang-select">
+              <option value="zh-CN">简体中文</option>
+              <option value="zh-TW">繁體中文</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+              <option value="ko">한국어</option>
+            </select>
+          </div>
+          <button class="mirror-pill active" id="quickMirrorBtn" title="点击切换国内高速镜像加速">
+            <span class="pulse-dot"></span>
+            <span id="quickMirrorLabel">国内加速已开</span>
+          </button>
+          <button class="icon-btn" id="themeToggleBtn" title="切换深色 / 浅色主题">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- View: Discover & Rankings -->
+      <section class="view active" id="view-discover">
+        <div class="hero-banner">
+          <div class="hero-text">
+            <div class="hero-eyebrow" data-i18n="hero_eyebrow">⚡ 不用敲代码 · 免费开源无广告 · 随时一键删干净</div>
+            <h1><span data-i18n="hero_title_pre">把 GitHub 变成你的</span><span class="gradient-text" data-i18n="hero_title_hl">免费软件应用商店</span></h1>
+            <p data-i18n="hero_desc">不懂英语、不懂电脑也能轻松用遍全世界免费的顶尖开源软件！自动翻译中文介绍，点一下自动下载装好，不想用点一下彻底删干净。</p>
+            <div class="hero-quick-tags">
+              <span data-i18n="hero_hot_label">不知道搜啥？试试点这些：</span>
+              <button class="quick-tag" data-search="免费PDF">📄 免费PDF工具</button>
+              <button class="quick-tag" data-search="传文件">📲 手机传文件</button>
+              <button class="quick-tag" data-search="替代向日葵">🖥️ 免费远程桌面</button>
+              <button class="quick-tag" data-search="视频下载">🎬 全网视频下载</button>
+              <button class="quick-tag" data-search="AI聊天">🤖 离线免费AI</button>
+            </div>
+          </div>
+          <div class="hero-stats">
+            <div class="stat-box">
+              <div class="stat-num" id="heroCuratedNum">68+</div>
+              <div class="stat-label" data-i18n="stat_curated">精选免折腾软件</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-num">独立目录</div>
+              <div class="stat-label" data-i18n="stat_sandbox">便携版隔离管理</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-num" id="heroInstalledNum">0</div>
+              <div class="stat-label" data-i18n="stat_installed">本机已装软件</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Beginner 30-second Onboarding Strip (dismissible) -->
+        <div class="onboarding-strip hidden" id="onboardingStrip">
+          <div class="onboarding-content">
+            <span class="onboarding-badge">👋 新手 30 秒上手</span>
+            <span class="onboarding-flow">
+              <strong>① 挑一个软件</strong>（勾选下方“只看我电脑能直接装的”最省心） →
+              <strong>② 点“一键安装”</strong>等进度条走完 →
+              <strong>③ 点“放桌面图标”或“立即启动”</strong>，不想用随时彻底删除不留垃圾！
+            </span>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="dismissOnboardingBtn">我知道了</button>
+        </div>
+
+        <!-- Ranking Tabs & Filters -->
+        <div class="toolbar">
+          <div class="rank-tabs" id="rankTabs">
+            <button class="rank-tab active" data-period="curated" data-i18n="tab_curated">🏆 精选免折腾软件</button>
+            <button class="rank-tab" data-period="daily" data-i18n="tab_daily">🔥 今日飙升榜</button>
+            <button class="rank-tab" data-period="weekly" data-i18n="tab_weekly">📈 本周热门榜</button>
+            <button class="rank-tab" data-period="monthly" data-i18n="tab_monthly">🚀 本月趋势榜</button>
+            <button class="rank-tab" data-period="overall" data-i18n="tab_overall">👑 全球总榜</button>
+          </div>
+
+          <div class="filter-controls">
+            <button class="ready-filter-btn" id="onlyReadyToggleBtn" title="隐藏需要额外装 Docker/显卡或纯文档的项目，只留你这台电脑闭眼能装的">
+              <span>✨ 只看本机直装</span>
+            </button>
+            <button class="ready-filter-btn" id="quickBookmarksBtn" title="在主网格中直接查看你收藏的所有软件">
+              <span>⭐ 我的收藏 (<span id="quickBookmarkNum">0</span>)</span>
+            </button>
+            <button class="ready-filter-btn" id="quickRecentBtn" title="找回刚才点开浏览过的软件">
+              <span>🕒 最近看过 (<span id="quickRecentNum">0</span>)</span>
+            </button>
+            <select id="sortFilter" class="select-input" title="排序方式">
+              <option value="stars">按 Star 最多</option>
+              <option value="updated">按最近活跃</option>
+              <option value="forks">按 Fork 最多</option>
+            </select>
+            <select id="languageFilter" class="select-input">
+              <option value="" data-i18n="lang_all">全部语言</option>
+              <option value="Python">Python</option>
+              <option value="TypeScript">TypeScript</option>
+              <option value="Go">Go</option>
+              <option value="Rust">Rust</option>
+              <option value="JavaScript">JavaScript</option>
+              <option value="C#">C#</option>
+              <option value="C++">C++</option>
+              <option value="C">C</option>
+              <option value="Java">Java</option>
+              <option value="Dart">Dart</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Category Chips (10 rich categories) -->
+        <div class="category-bar" id="categoryBar">
+          <button class="cat-chip active" data-cat="all" data-i18n="cat_all">全部场景</button>
+          <button class="cat-chip" data-cat="ai" data-i18n="cat_ai">🤖 AI 与大模型</button>
+          <button class="cat-chip" data-cat="productivity" data-i18n="cat_productivity">⚡ 效率与笔记</button>
+          <button class="cat-chip" data-cat="selfhosted" data-i18n="cat_selfhosted">☁️ 自托管与 NAS</button>
+          <button class="cat-chip" data-cat="media" data-i18n="cat_media">🎬 影音与创作</button>
+          <button class="cat-chip" data-cat="design" data-i18n="cat_design">🎨 设计与图像</button>
+          <button class="cat-chip" data-cat="devtools" data-i18n="cat_devtools">🛠️ 开发与终端</button>
+          <button class="cat-chip" data-cat="system" data-i18n="cat_system">💻 系统与美化</button>
+          <button class="cat-chip" data-cat="network" data-i18n="cat_network">🌐 网络与下载</button>
+          <button class="cat-chip" data-cat="extensions" data-i18n="cat_extensions">🧩 浏览器与插件</button>
+          <button class="cat-chip" data-cat="security" data-i18n="cat_security">🛡️ 隐私与安全</button>
+        </div>
+
+        <!-- Search status / Warning Banner -->
+        <div class="info-banner hidden" id="listStatusBanner"></div>
+
+        <!-- Repo Grid -->
+        <div class="repo-grid" id="repoGrid"></div>
+
+        <!-- Load More / Pagination -->
+        <div class="load-more-wrap hidden" id="loadMoreWrap">
+          <button class="btn btn-secondary" id="loadMoreBtn">加载更多开源项目 ↓</button>
+        </div>
+      </section>
+
+      <!-- View: Collections -->
+      <section class="view" id="view-collections">
+        <div class="section-header">
+          <div>
+            <h2>装机专题合集</h2>
+            <p>按真实使用场景为你打包好的开源神器清单，点击任意合集即可展开，支持一键批量安装或整套收藏。</p>
+          </div>
+        </div>
+        <div id="collectionDetailArea" class="collection-detail-panel hidden">
+          <div class="section-header" style="margin-bottom:12px;flex-wrap:wrap;">
+            <div>
+              <h3 id="collectionDetailTitle">合集详情</h3>
+              <div class="muted" id="collectionDetailMeta" style="margin-top:4px;"></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" id="batchInstallCollectionBtn">⚡ 一键批量安装本合集</button>
+              <button class="btn btn-secondary btn-sm" id="bookmarkCollectionBtn">⭐ 一键收藏整套</button>
+              <button class="btn btn-ghost btn-sm" id="closeCollectionDetail">收起 ✕</button>
+            </div>
+          </div>
+          <div class="repo-grid" id="collectionReposGrid"></div>
+        </div>
+        <div class="collections-grid" id="collectionsGrid"></div>
+      </section>
+
+      <!-- View: Installed Apps -->
+      <section class="view" id="view-installed">
+        <div class="section-header" style="flex-wrap:wrap;">
+          <div>
+            <h2>已安装应用管理</h2>
+            <p>所有软件均独立存放在专属目录，互不干扰。常用功能一键直达，更新与彻底卸载收在卡片右侧「⋯ 更多」菜单防误触。</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="file" id="importStackFileInput" accept=".json,application/json" class="hidden" />
+            <button class="btn btn-primary btn-sm" id="importStackBtn" title="导入之前导出的 my-gitstore-stack.json 清单，一键批量恢复安装">📥 导入装机清单</button>
+            <button class="btn btn-secondary btn-sm" id="exportStackBtn" title="导出你的已装软件清单为 JSON，换新电脑或分享给朋友超方便">📤 导出装机清单</button>
+            <button class="btn btn-secondary btn-sm" id="checkUpdatesBtn" title="检测所有已装软件在 GitHub 上是否有新版本">🔍 检查新版</button>
+            <button class="btn btn-secondary btn-sm" id="openInstallRootBtn" title="在资源管理器中打开总安装文件夹">📂 总安装目录</button>
+            <button class="btn btn-secondary btn-sm" id="refreshInstalledBtn">🔄 刷新</button>
+          </div>
+        </div>
+
+        <div class="installed-summary-bar hidden" id="installedSummaryBar">
+          <div class="installed-kpis" id="installedKpis"></div>
+          <div class="installed-filter-group">
+            <input type="text" id="installedSearchInput" class="local-filter-input" placeholder="搜索已装软件..." />
+            <select id="installedStatusFilter" class="select-input">
+              <option value="all">全部状态</option>
+              <option value="running">● 仅看运行中</option>
+            </select>
+            <button class="btn btn-danger btn-sm hidden" id="stopAllRunningBtn">⏹ 一键停止全部</button>
+          </div>
+        </div>
+
+        <div id="installedList" class="installed-list"></div>
+      </section>
+
+      <!-- View: System Environment -->
+      <section class="view" id="view-env">
+        <div class="section-header">
+          <div>
+            <h2>本机硬件与环境体检仪</h2>
+            <p>自动检测电脑系统、内存、显卡和运行环境，帮你判断哪些开源项目可以直接丝滑运行。</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="refreshEnvBtn">重新体检</button>
+        </div>
+        <div id="envDashboard"></div>
+      </section>
+
+      <!-- View: Votes & Bookmarks -->
+      <section class="view" id="view-votes">
+        <div class="two-col-layout">
+          <div class="panel-card">
+            <div class="panel-title-row" style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+              <div>
+                <h3>⭐ 我的软件收藏夹</h3>
+                <p class="muted">收藏感兴趣的免费软件，已安装的软件可直接启动，未安装的可一键安装或生成分享海报。</p>
+              </div>
+              <input type="text" id="bookmarkSearchInput" class="local-filter-input" placeholder="搜索我的收藏..." />
+            </div>
+            <div id="bookmarksList" class="bookmarks-list"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-title-row">
+              <div>
+                <h3>📣 本地软件心愿单（单机版）</h3>
+                <p class="muted">记录你想让我们优先适配的冷门 GitHub 项目（当前仅保存在你本机数据库，联网版将汇总全球投票）。</p>
+              </div>
+            </div>
+            <form id="voteSubmitForm" class="inline-form">
+              <input type="text" id="voteRepoInput" placeholder="输入仓库名或链接，例如 owner/repo" required />
+              <button type="submit" class="btn btn-primary btn-sm">提交许愿</button>
+            </form>
+            <div id="votesList" class="votes-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View: Settings -->
+      <section class="view" id="view-settings">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="settings_title">网络加速、翻译与全局设置</h2>
+            <p data-i18n="settings_sub">默认内置免费自动翻译引擎与国内高速镜像，也可配置自己的大模型 API Key 获得更地道的 AI 翻译解读。</p>
+          </div>
+        </div>
+        <form id="settingsForm" class="panel-card settings-form">
+          <div class="form-row-switch">
+            <div>
+              <div class="form-label" data-i18n="auto_translate_label">🌐 自动将 GitHub 项目简介翻译为当前所选语言</div>
+              <div class="muted" data-i18n="auto_translate_sub">开启后，日榜/周榜/月榜与全站搜索的英文仓库介绍会自动翻译并永久本地缓存</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setAutoTranslate" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="form-row-switch">
+            <div>
+              <div class="form-label">🚀 开启国内网络加速（强烈推荐）</div>
+              <div class="muted">自动为 GitHub、PyPI、npm 启用国内镜像加速，无需科学上网也能流畅安装</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="setChinaMirror" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label>GitHub 下载/克隆加速代理前缀</label>
+              <input type="text" id="setGithubMirror" placeholder="https://gh-proxy.com/" />
+            </div>
+            <div class="form-group">
+              <label>Python Pip 国内镜像源</label>
+              <input type="text" id="setPipMirror" placeholder="https://pypi.tuna.tsinghua.edu.cn/simple" />
+            </div>
+            <div class="form-group">
+              <label>Node.js npm 国内镜像源</label>
+              <input type="text" id="setNpmMirror" placeholder="https://registry.npmmirror.com" />
+            </div>
+            <div class="form-group">
+              <label>沙箱应用安装根目录</label>
+              <div style="display:flex;gap:8px;">
+                <input type="text" id="setInstallRoot" style="flex:1;" />
+                <button type="button" class="btn btn-secondary btn-sm" id="btnResetInstallRoot" title="重置为当前电脑的默认主目录">🔄 恢复默认</button>
+              </div>
+              <div class="muted" id="defaultRootHint"></div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>GitHub Personal Access Token（可选，用于解除匿名 60 次/小时搜索限流）</label>
+            <input type="password" id="setGithubToken" placeholder="ghp_xxxxxxxxxxxx（仅保存在本机 SQLite，绝不上传）" />
+          </div>
+
+          <div class="detail-section" style="margin-top:4px;">
+            <h4>🤖 高级选项：接入大模型 AI 翻译（可选，不填则默认使用内置免费引擎）</h4>
+            <div class="form-grid" style="margin-top:10px;">
+              <div class="form-group">
+                <label>OpenAI / DeepSeek 兼容 API Base URL</label>
+                <input type="text" id="setLlmBase" placeholder="例如 https://api.deepseek.com/v1" />
+              </div>
+              <div class="form-group">
+                <label>模型名称</label>
+                <input type="text" id="setLlmModel" placeholder="deepseek-chat / gpt-4o-mini" />
+              </div>
+            </div>
+            <div class="form-group" style="margin-top:10px;">
+              <label>API Key（仅存本机）</label>
+              <input type="password" id="setLlmKey" placeholder="sk-..." />
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">保存设置</button>
+          </div>
+        </form>
+
+        <div class="panel-card" style="max-width:780px;margin-top:18px;">
+          <h4 style="margin-bottom:8px;">🛡️ 安全与开源免责声明</h4>
+          <ul class="steps-list muted" style="gap:6px;">
+            <li>所有软件均直接来源于第三方 GitHub 开源仓库；请遵守各项目开源协议，并在运行未知第三方代码前自行评估可信度。</li>
+            <li>下载官方 Release 包时，若作者提供了 SHA256 校验文件，GitStore 会自动从 GitHub 官方源直连比对哈希以防篡改；对安全性要求极高时，建议关闭第三方加速代理直连下载。</li>
+            <li>便携 ZIP / Python 虚拟环境软件会独立存放于你的个人目录；而 <code>Winget</code> / <code>.msi</code> / <code>Setup.exe</code> 类系统安装包会装入系统目录，卸载时将自动调用对应系统卸载器。</li>
+            <li>所有本地修改接口（安装、卸载、启停、设置）均已启用每会话随机 Anti-CSRF 令牌与同源 Origin 校验，防止外部恶意网页跨站调用。</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal 1: Repo Detail & Smart Install Planner -->
+  <div class="modal-backdrop hidden" id="detailModal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="detail-avatar-wrap" id="detailAvatarWrap">
+            <span id="detailAvatarInitial">G</span>
+            <img id="detailAvatar" class="detail-avatar hidden" src="" alt="" />
+          </div>
+          <div>
+            <div class="detail-title-row">
+              <h2 id="detailName">加载中...</h2>
+              <span id="detailVerifiedBadge" class="badge badge-verified hidden">官方配方</span>
+            </div>
+            <div class="detail-sub" id="detailRepoId"></div>
+          </div>
+        </div>
+        <button class="icon-btn" id="closeDetailModal">✕</button>
+      </div>
+      <div class="modal-body" id="detailBody">
+        <div class="loading-box">正在智能分析仓库结构、Release 资产与本机兼容性...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Live Sandbox Installer Terminal -->
+  <div class="modal-backdrop hidden" id="installModal">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <div>
+          <h3 id="installModalTitle">正在一键安装...</h3>
+          <div class="muted" id="installModalStep">准备沙箱环境</div>
+        </div>
+        <button class="icon-btn" id="closeInstallModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Beginner-friendly 3-stage visual stepper -->
+        <div class="install-stepper" id="installStepper">
+          <div class="step-node active" data-stage="1"><span class="step-dot">1</span><span>获取软件</span></div>
+          <div class="step-line"></div>
+          <div class="step-node" data-stage="2"><span class="step-dot">2</span><span>自动安装配置</span></div>
+          <div class="step-line"></div>
+          <div class="step-node" data-stage="3"><span class="step-dot">3</span><span>准备就绪</span></div>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-bar">
+            <div class="progress-fill" id="installProgressFill" style="width: 5%"></div>
+          </div>
+          <span class="progress-pct" id="installProgressPct">5%</span>
+        </div>
+
+        <div class="install-friendly-card" id="installFriendlyCard">
+          <div class="friendly-status-title" id="installFriendlyTitle">正在为你准备安装环境，请稍候...</div>
+          <div class="muted" id="installFriendlySub">全部文件会自动放在独立文件夹里，不会乱改你的电脑设置，也不含任何广告捆绑。</div>
+        </div>
+
+        <div>
+          <button type="button" class="btn btn-ghost btn-sm" id="toggleTechLogBtn">🔧 展开技术详情日志（给懂电脑的人看）</button>
+          <div class="terminal-box hidden" id="installTerminal" style="margin-top:8px;"></div>
+        </div>
+
+        <div class="install-footer-actions">
+          <button class="btn btn-danger btn-sm" id="cancelInstallBtn">取消安装</button>
+          <div class="right-btns">
+            <button class="btn btn-secondary btn-sm hidden" id="shortcutAfterInstallBtn">📌 放一个图标到桌面</button>
+            <button class="btn btn-secondary btn-sm hidden" id="goInstalledAfterBtn">去管理已装软件</button>
+            <button class="btn btn-primary btn-sm hidden" id="launchAfterInstallBtn">▶ 立即启动软件</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Viral Share Card Poster Generator -->
+  <div class="modal-backdrop hidden" id="shareModal">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <div>
+          <h3>🎨 生成高清开源安利卡片</h3>
+          <div class="muted">一键导出精美海报，发小红书、朋友圈、即刻、B站或技术群安利好友</div>
+        </div>
+        <button class="icon-btn" id="closeShareModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="share-controls">
+          <div class="share-btn-group">
+            <button class="chip-btn active" data-ratio="portrait">📱 小红书竖版 (3:4)</button>
+            <button class="chip-btn" data-ratio="landscape">💻 横版封面 (16:9)</button>
+          </div>
+          <div class="share-btn-group">
+            <button class="theme-dot active" data-cardtheme="aurora" style="background:linear-gradient(135deg,#4f46e5,#06b6d4)" title="极光紫青"></button>
+            <button class="theme-dot" data-cardtheme="obsidian" style="background:linear-gradient(135deg,#0f172a,#334155)" title="暗夜黑金"></button>
+            <button class="theme-dot" data-cardtheme="sunset" style="background:linear-gradient(135deg,#e11d48,#f59e0b)" title="落日熔金"></button>
+            <button class="theme-dot" data-cardtheme="emerald" style="background:linear-gradient(135deg,#059669,#0ea5e9)" title="翡翠青蓝"></button>
+          </div>
+        </div>
+        <div class="canvas-preview-wrap">
+          <canvas id="shareCanvas"></canvas>
+        </div>
+        <div class="install-footer-actions">
+          <button class="btn btn-secondary btn-sm" id="copyShareTextBtn">复制安利文案</button>
+          <button class="btn btn-primary btn-sm" id="downloadSharePngBtn">⬇️ 保存高清 PNG 海报</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Pro Repo PK Comparison Modal -->
+  <div class="modal-backdrop hidden" id="compareModal">
+    <div class="modal modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3>⚖️ 同类开源项目横向对比（PK）</h3>
+          <div class="muted">一屏对比热度、协议、维护活跃度、硬件门槛与安装方式，帮你 5 秒选出最适合的轮子</div>
+        </div>
+        <button class="icon-btn" id="closeCompareModal">✕</button>
+      </div>
+      <div class="modal-body" id="compareBody"></div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Batch Install / Stack Import Modal -->
+  <div class="modal-backdrop hidden" id="batchInstallModal">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <div>
+          <h3 id="batchModalTitle">📥 批量装机与清单恢复</h3>
+          <div class="muted" id="batchModalSub">勾选想要安装的软件，系统将按顺序自动排队下载安装</div>
+        </div>
+        <button class="icon-btn" id="closeBatchModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="batch-list" id="batchItemsList"></div>
+        <div class="install-footer-actions">
+          <button class="btn btn-secondary btn-sm" id="batchBookmarkAllBtn">⭐ 全部加入收藏夹</button>
+          <div class="right-btns">
+            <button class="btn btn-danger btn-sm hidden" id="batchStopQueueBtn">停止排队</button>
+            <button class="btn btn-primary btn-sm" id="batchStartQueueBtn">⚡ 开始排队自动安装</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Compare Tray -->
+  <div class="compare-tray hidden" id="compareTray">
+    <div class="compare-tray-items" id="compareTrayItems"></div>
+    <div class="compare-tray-actions">
+      <button class="btn btn-primary btn-sm" id="openCompareBtn">⚖️ 开始对比 (<span id="compareCount">0</span>)</button>
+      <button class="btn btn-ghost btn-sm" id="clearCompareBtn">清空</button>
+    </div>
+  </div>
+
+  <!-- Floating Back to Top Button -->
+  <button class="back-to-top-btn hidden" id="backToTopBtn" title="回到页面顶部">↑ 顶部</button>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/js/i18n.js"></script>
+  <script src="/js/card.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
