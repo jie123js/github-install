@@ -1,3 +1,7 @@
+<p align="center">
+  <b>简体中文</b> · <a href="./README.en.md">English</a> · <a href="./README.zh-TW.md">繁體中文</a> · <a href="./README.ja.md">日本語</a> · <a href="./README.ko.md">한국어</a>
+</p>
+
 # GitStore · 开源一键装
 
 把 GitHub 变成像 App Store 一样简单好用的开源软件商店：支持全站搜索、日/周/月热门排行榜、多语言自动翻译、智能识别安装方式、独立目录/虚拟环境一键安装、应用统一管理、安利海报生成与原生桌面客户端（可打包为免装 Python 的 Windows `.exe`）。
@@ -126,6 +130,7 @@ python desktop.py --smoke-test
 ## 更新日志
 
 ### 2026-12-31
+- **多语言文档上线**：新增 `English` / `繁體中文` / `日本語` / `한국어` 完整 README，并在全部 5 份文档顶部添加一键语言切换栏。
 - **首屏加载提速与过渡动画**：新增 `get_environment_fast()` 后台异步环境体检与并发锁去重，首页冷启动响应从 ~12s 降至 <1s；增加顶部渐变流动加载条、深浅双主题呼吸骨架屏及分场景提示。
 - **MCP / CLI 工具识别与预编译 npm 优先安装**：安装前如实标注无独立窗口；优先直接安装官方预编译 npm 发行包（`--ignore-scripts` 防 `prebuild-install` 卡死），遇到 `.nvmrc` 锁死版本时自动兜底切换；已安装卡片内新增【一键编译构建】（`POST /api/installed/build`）、可直接复制的 `mcp.json` 配置、终端示例命令与 4 步新手使用说明。
 - **Node.js 多版本自动接管 & Winget 优化**：自动扫描并选用本机最高版本 Node/npm（自动绕过旧版 `nvm`），刷新环境同步 Windows 注册表 `PATH`；将 Winget「已是最新版」（`2316632107`）识别为成功提示。
