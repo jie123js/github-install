@@ -25,6 +25,241 @@ from .github_client import analyze_repository, get_latest_release_tag, get_recip
 from .paths import find_python_executable
 from .system_env import detect_environment
 
+WINGET_ALREADY_UP_TO_DATE_CODES = {2316632107, -1978335189, 2316632161, -1978335135}
+
+
+def _is_winget_up_to_date(rc: int, logs: List[str]) -> bool:
+    """Return True when Winget exit code/output indicates the package is already at the latest version."""
+    if rc in WINGET_ALREADY_UP_TO_DATE_CODES:
+        return True
+    recent = "\n".join(logs[-15:]).lower()
+    markers = (
+        "找不到可用的升级",
+        "配置的源中没有可用的较新的包版本",
+        "no available upgrade found",
+        "no newer package versions",
+        "already installed",
+    )
+    return any(m in recent for m in markers)
+
+
+def _is_publishable_npm_cli(pkg: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Return npm package name if package.json describes a published (non-private) CLI/MCP package."""
+    if not isinstance(pkg, dict) or pkg.get("private"):
+        return None
+    name = str(pkg.get("name") or "").strip()
+    bin_field = pkg.get("bin")
+    has_bin = (isinstance(bin_field, dict) and bool(bin_field)) or (isinstance(bin_field, str) and bool(bin_field.strip()))
+    if name and has_bin:
+        return name
+    return None
+
+
+def _fetch_raw_package_json(repo_id: str, default_branch: str, settings: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Fetch root package.json from GitHub raw content to check for pre-built npm packages before cloning."""
+    raw_url = f"https://raw.githubusercontent.com/{repo_id}/{default_branch or 'main'}/package.json"
+    candidates = [raw_url]
+    if settings.get("china_mirror", True) and settings.get("github_mirror_prefix"):
+        prefix = settings["github_mirror_prefix"].rstrip("/") + "/"
+        candidates.insert(0, prefix + raw_url)
+    for url in candidates:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "GitStore-Installer/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            continue
+    return None
+
+
+def _install_published_npm_pkg(
+    task: "InstallTask",
+    pkg_name: str,
+    app_dir: Path,
+    env_info: Dict[str, Any],
+    settings: Dict[str, Any],
+) -> Optional[Path]:
+    """Install a pre-built published npm package into app_dir sandbox (skips git clone & source build!)."""
+    if not env_info.get("tools", {}).get("npm", {}).get("installed"):
+        return None
+    app_dir.mkdir(parents=True, exist_ok=True)
+    sandbox_pkg = app_dir / "package.json"
+    if not sandbox_pkg.exists():
+        sandbox_pkg.write_text(
+            json.dumps({"name": "gitstore-sandbox", "private": True}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    tool_env = _build_tool_env(env_info)
+    npm_exe = env_info["tools"]["npm"].get("path") or ("npm.cmd" if platform.system() == "Windows" else "npm")
+    use_mirror = bool(settings.get("china_mirror", True))
+    npm_mirror = settings.get("npm_mirror", "https://registry.npmmirror.com")
+
+    registries = []
+    if use_mirror and npm_mirror:
+        registries.append((f"--registry={npm_mirror}", "国内 npm 镜像"))
+    registries.append(("", "npm 官方源"))
+
+    for reg_flag, label in registries:
+        cmd = [npm_exe, "install", "--no-audit", "--no-fund", "--ignore-scripts"]
+        if reg_flag:
+            cmd.append(reg_flag)
+        cmd.append(pkg_name)
+        task.emit(f"尝试通过【{label}】直接安装官方预编译包 {pkg_name}（跳过易卡死的原生编译脚本）...", progress=45, step=f"安装 {pkg_name}")
+        rc = _run_stream_cmd(task, cmd, cwd=app_dir, env_extra={"PATH": tool_env["PATH"]})
+        if rc == 0:
+            pkg_dir = app_dir / "node_modules" / Path(*pkg_name.split("/"))
+            if (pkg_dir / "package.json").exists():
+                return pkg_dir
+        if task.cancelled:
+            return None
+        task.emit(f"{label} 安装未成功，尝试切换源/方案...")
+    return None
+
+
+def _inspect_node_project_meta(app_dir: Path, repo_name: str, env_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Inspect package.json (supports both pre-built npm sandbox and cloned source repo) for MCP/CLI guides."""
+    pkg_json = app_dir / "package.json"
+    if not pkg_json.exists():
+        return {}
+    try:
+        root_pkg = json.loads(pkg_json.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        return {}
+
+    is_sandbox = False
+    pkg_root = app_dir
+    pkg = root_pkg
+
+    # Layout A: Pre-built published npm package installed inside gitstore-sandbox
+    if root_pkg.get("name") == "gitstore-sandbox" and isinstance(root_pkg.get("dependencies"), dict) and root_pkg["dependencies"]:
+        dep_name = next(iter(root_pkg["dependencies"].keys()))
+        cand_root = app_dir / "node_modules" / Path(*dep_name.split("/"))
+        cand_pkg = cand_root / "package.json"
+        if cand_pkg.exists():
+            try:
+                pkg = json.loads(cand_pkg.read_text(encoding="utf-8", errors="ignore"))
+                pkg_root = cand_root
+                is_sandbox = True
+            except Exception:
+                return {}
+
+    scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+    bin_field = pkg.get("bin")
+    start_val = str(scripts.get("start") or "")
+    has_mcp_script = "mcp" in start_val.lower()
+    is_mcp = bool(pkg.get("mcpName")) or (pkg_root / "mcp.json").exists() or has_mcp_script
+    is_cli = (not is_mcp) and bool(bin_field) and ("dev" not in scripts)
+
+    nvmrc_file = app_dir / ".nvmrc"
+    nvmrc_version = ""
+    if not is_sandbox and nvmrc_file.is_file():
+        try:
+            nvmrc_version = nvmrc_file.read_text(encoding="utf-8", errors="ignore").strip().splitlines()[0].strip()
+        except Exception:
+            pass
+
+    npm_pkg_name = _is_publishable_npm_cli(pkg) if not is_sandbox else str(pkg.get("name") or "")
+
+    build_script = ""
+    if not is_sandbox:
+        if "build:cached" in scripts:
+            build_script = "build:cached"
+        elif "build" in scripts:
+            build_script = "build"
+
+    dist_dir = pkg_root / "dist"
+    has_dist = dist_dir.is_dir() and any(dist_dir.iterdir())
+    needs_build = (not is_sandbox) and bool(build_script) and not has_dist
+
+    out: Dict[str, Any] = {
+        "build_script": build_script,
+        "needs_build": needs_build,
+        "is_prebuilt_npm": is_sandbox,
+        "npm_pkg_name": npm_pkg_name or "",
+        "nvmrc_version": nvmrc_version,
+    }
+    if not (is_mcp or is_cli):
+        return out
+
+    # Primary bin entry script path (if defined in package.json)
+    bin_rel = ""
+    bin_name = repo_name
+    if isinstance(bin_field, dict) and bin_field:
+        bin_name, bin_rel = next(iter(bin_field.items()))
+    elif isinstance(bin_field, str) and bin_field.strip():
+        bin_rel = bin_field.strip()
+
+    node_exe = ((env_info or detect_environment()).get("tools", {}).get("node") or {}).get("path") or "node"
+    entry_path = str((pkg_root / bin_rel).resolve()) if bin_rel else ""
+
+    cli_example = ""
+    if entry_path:
+        cli_example = f'"{node_exe}" "{entry_path}" --help'
+    elif bin_name:
+        cli_example = f"npx {bin_name} --help"
+
+    mcp_config_snippet = ""
+    if is_mcp and entry_path:
+        args = [entry_path]
+        if has_mcp_script:
+            args.append("mcp")
+        server_key = re.sub(r"[^a-zA-Z0-9_-]+", "-", (bin_name or repo_name).lower()).strip("-") or "mcp-server"
+        mcp_config_snippet = json.dumps(
+            {
+                "mcpServers": {
+                    server_key: {
+                        "command": node_exe,
+                        "args": args,
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    usage_guide: List[str] = [
+        "它不是点击后会弹出窗口/网页的传统软件，而是给 AI 助手（MCP）或命令行终端调用的底层工具。",
+    ]
+    if is_sandbox:
+        ver = pkg.get("version") or ""
+        usage_guide.append(f"✓ 已自动安装官方预编译发行包 {npm_pkg_name}{(' v' + ver) if ver else ''}，无需再编译，开箱即用！")
+    elif needs_build and build_script:
+        if npm_pkg_name and nvmrc_version:
+            usage_guide.append(f"首次使用点击上方【🔨 一键编译构建】，会自动切换为官方免编译发行包 {npm_pkg_name}（绕过源码 .nvmrc: {nvmrc_version} 限制）。")
+        else:
+            usage_guide.append(f"首次使用请先点击上方【🔨 一键编译构建】完成编译（自动执行 npm run {build_script}，仅需一次）。")
+    if is_mcp and mcp_config_snippet:
+        usage_guide.append("接入第三方 AI 工具（推荐）：点击【📋 复制 MCP 配置】，粘贴到 Cursor / Claude Desktop / Claude Code / Antigravity 的 MCP 配置文件中，重启客户端即可让 AI 直接调用。")
+    if cli_example:
+        usage_guide.append("直接在终端使用：点击【💻 打开专属终端】，粘贴下方终端命令即可查看全部用法。")
+
+    out.update({
+        "app_kind": "mcp_cli" if is_mcp else "cli",
+        "is_mcp": is_mcp,
+        "cli_example": cli_example,
+        "mcp_config_snippet": mcp_config_snippet,
+        "usage_guide": usage_guide,
+    })
+    return out
+
+
+def _build_tool_env(env_info: Dict[str, Any], base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Prepend winning detected tool bin directories (e.g. newest Node.js) to subprocess PATH."""
+    env = dict(base_env or os.environ)
+    sep = ";" if platform.system() == "Windows" else ":"
+    existing = env.get("PATH") or ""
+    prepend: List[str] = []
+    tools = (env_info or {}).get("tools") or {}
+    for key in ("node", "git", "docker", "ffmpeg", "vscode"):
+        bdir = (tools.get(key) or {}).get("bin_dir") or ""
+        if bdir and os.path.isdir(bdir) and bdir not in prepend:
+            prepend.append(bdir)
+    if prepend:
+        env["PATH"] = sep.join(prepend) + (sep + existing if existing else "")
+    return env
+
 
 def find_free_port(preferred: int, max_tries: int = 50) -> int:
     """Return preferred port if free on 127.0.0.1, otherwise scan upward for an open port."""
@@ -685,6 +920,8 @@ def _execute_install(task: InstallTask) -> None:
         extension_dir = ""
         has_env_file = False
         used_winget_id = ""
+        node_bin_dir = (env_info.get("tools", {}).get("node") or {}).get("bin_dir", "")
+        node_meta: Dict[str, Any] = {}
         docker_container = ""
         docker_compose_dir = ""
         sha256_info: Dict[str, Any] = {}
@@ -782,34 +1019,68 @@ def _execute_install(task: InstallTask) -> None:
             if recipe and recipe.get("launch_url"):
                 launch_url = _render_template(recipe["launch_url"], env_vars)
 
-        # --- Strategy 3: Git Clone + Node.js ---
+        # --- Strategy 3: Published npm CLI/MCP Package OR Git Clone + Node.js ---
         elif install_type == "git_node":
-            task.emit("步骤 1/2：克隆项目源码...", progress=20, step="克隆源码")
-            if not _git_clone_with_mirror(task, info["id"], app_dir, settings):
-                raise RuntimeError("Git 克隆失败")
-            has_env_file = _auto_prepare_env_example(task, app_dir, env_vars)
-
             if not env_info["tools"]["npm"]["installed"]:
                 raise RuntimeError("本机未检测到 npm / Node.js，请先安装 Node.js LTS 后再安装此项目")
 
-            task.emit("步骤 2/2：安装 Node.js 依赖 (npm install)...", progress=55, step="安装依赖")
-            npm_exe = "npm.cmd" if platform.system() == "Windows" else "npm"
-            npm_cmd = [npm_exe, "install"]
-            if use_mirror and npm_mirror:
-                npm_cmd += [f"--registry={npm_mirror}"]
-            rc = _run_stream_cmd(task, npm_cmd, cwd=app_dir)
-            if rc != 0:
-                raise RuntimeError("npm install 失败（提示：部分现代前端项目需要 Node 18+，请检查当前 Node 版本）")
+            tool_env = _build_tool_env(env_info)
+            npm_exe = env_info["tools"]["npm"].get("path") or ("npm.cmd" if platform.system() == "Windows" else "npm")
+            used_prebuilt_npm = False
 
-            start_command = f"{npm_exe} run dev"
-            pkg_json = app_dir / "package.json"
-            if pkg_json.exists():
-                try:
-                    scripts = json.loads(pkg_json.read_text(encoding="utf-8")).get("scripts", {})
-                    if "start" in scripts and "dev" not in scripts:
-                        start_command = f"{npm_exe} start"
-                except Exception:
-                    pass
+            raw_pkg = _fetch_raw_package_json(info["id"], info.get("default_branch") or "main", settings)
+            pub_pkg_name = _is_publishable_npm_cli(raw_pkg)
+            if pub_pkg_name:
+                task.emit(
+                    f"检测到该项目已发布官方预编译 npm 包 ({pub_pkg_name})，优先直接安装发行版（免源码编译、更省空间）...",
+                    progress=25,
+                    step="安装预编译 npm 包",
+                )
+                if app_dir.exists():
+                    _rmtree_safe(app_dir)
+                pkg_dir = _install_published_npm_pkg(task, pub_pkg_name, app_dir, env_info, settings)
+                if pkg_dir:
+                    used_prebuilt_npm = True
+                    node_meta = _inspect_node_project_meta(app_dir, info["repo"], env_info)
+                    if node_meta.get("cli_example"):
+                        start_command = node_meta["cli_example"].replace(" --help", " mcp") if node_meta.get("is_mcp") else node_meta["cli_example"]
+                    task.emit(f"✓ 官方预编译包 {pub_pkg_name} 安装完成，免编译即装即用！", progress=92, step="安装完成")
+
+            if not used_prebuilt_npm:
+                task.emit("步骤 1/2：克隆项目源码...", progress=20, step="克隆源码")
+                if not _git_clone_with_mirror(task, info["id"], app_dir, settings):
+                    raise RuntimeError("Git 克隆失败")
+                has_env_file = _auto_prepare_env_example(task, app_dir, env_vars)
+
+                task.emit("步骤 2/2：安装 Node.js 依赖 (npm install)...", progress=55, step="安装依赖")
+                npm_cmd = [npm_exe, "install"]
+                if use_mirror and npm_mirror:
+                    npm_cmd += [f"--registry={npm_mirror}"]
+                rc = _run_stream_cmd(task, npm_cmd, cwd=app_dir, env_extra={"PATH": tool_env["PATH"]})
+                if rc != 0:
+                    raise RuntimeError("npm install 失败（提示：部分现代前端项目需要 Node 18+，请检查当前 Node 版本）")
+
+                node_meta = _inspect_node_project_meta(app_dir, info["repo"], env_info)
+                if node_meta.get("needs_build") and node_meta.get("build_script"):
+                    bscript = node_meta["build_script"]
+                    task.emit(f"检测到项目需要先编译 ({bscript})，正在自动构建运行时...", progress=75, step="自动编译构建")
+                    brc = _run_stream_cmd(task, [npm_exe, "run", bscript], cwd=app_dir, env_extra={"PATH": tool_env["PATH"]})
+                    if brc == 0:
+                        node_meta = _inspect_node_project_meta(app_dir, info["repo"], env_info)
+                        task.emit("✓ 自动编译构建完成！", progress=92, step="构建完成")
+                    else:
+                        task.emit(f"⚠️ 自动编译返回码 {brc}，装完后可在卡片中点击【🔨 一键编译构建】重试。")
+
+                npm_quoted = f'"{npm_exe}"' if " " in npm_exe else npm_exe
+                start_command = f"{npm_quoted} run dev"
+                pkg_json = app_dir / "package.json"
+                if pkg_json.exists():
+                    try:
+                        scripts = json.loads(pkg_json.read_text(encoding="utf-8")).get("scripts", {})
+                        if "start" in scripts and "dev" not in scripts:
+                            start_command = f"{npm_quoted} start"
+                    except Exception:
+                        pass
 
         # --- Strategy 4: Release Binary or Winget ---
         elif install_type in ("release_binary", "winget_or_release"):
@@ -836,10 +1107,13 @@ def _execute_install(task: InstallTask) -> None:
                         "--accept-source-agreements",
                     ],
                 )
-                if rc == 0:
+                if rc == 0 or _is_winget_up_to_date(rc, task.logs):
                     used_winget = True
                     used_winget_id = wid
-                    task.emit("Winget 安装成功！你可以在系统开始菜单直接启动该应用（注意：Winget 安装在系统目录，卸载时将自动调用 winget uninstall）。", progress=90, step="安装完成")
+                    if rc == 0:
+                        task.emit("Winget 安装成功！你可以在系统开始菜单直接启动该应用（注意：Winget 安装在系统目录，卸载时将自动调用 winget uninstall）。", progress=90, step="安装完成")
+                    else:
+                        task.emit("Winget 检测到本机已安装最新版，可直接在开始菜单使用！", progress=90, step="已安装最新版")
                     if recipe.get("launch_url"):
                         launch_url = _render_template(recipe["launch_url"], env_vars)
                 else:
@@ -959,11 +1233,12 @@ def _execute_install(task: InstallTask) -> None:
                     try:
                         scripts = json.loads((app_dir / "package.json").read_text(encoding="utf-8", errors="ignore")).get("scripts", {})
                         if "build" in scripts:
-                            npm_exe = "npm.cmd" if platform.system() == "Windows" else "npm"
+                            tool_env = _build_tool_env(env_info)
+                            npm_exe = env_info["tools"]["npm"].get("path") or ("npm.cmd" if platform.system() == "Windows" else "npm")
                             task.emit("检测到源码需要打包编译，正在自动安装依赖并构建扩展...", progress=45, step="自动打包插件")
                             npm_cmd = [npm_exe, "install"] + ([f"--registry={npm_mirror}"] if (use_mirror and npm_mirror) else [])
-                            if _run_stream_cmd(task, npm_cmd, cwd=app_dir) == 0:
-                                _run_stream_cmd(task, [npm_exe, "run", "build"], cwd=app_dir)
+                            if _run_stream_cmd(task, npm_cmd, cwd=app_dir, env_extra={"PATH": tool_env["PATH"]}) == 0:
+                                _run_stream_cmd(task, [npm_exe, "run", "build"], cwd=app_dir, env_extra={"PATH": tool_env["PATH"]})
                     except Exception:
                         pass
 
@@ -1042,10 +1317,12 @@ def _execute_install(task: InstallTask) -> None:
                 "has_env_file": has_env_file,
                 "installed_tag": info.get("release_tag", ""),
                 "winget_id": used_winget_id,
+                "node_bin_dir": node_bin_dir,
                 "docker_container": docker_container,
                 "docker_compose_dir": docker_compose_dir,
                 "sha256_verified": sha256_info.get("verified"),
                 "sha256": sha256_info.get("actual", ""),
+                **node_meta,
             },
         }
         db.upsert_installed_app(record)
@@ -1054,6 +1331,90 @@ def _execute_install(task: InstallTask) -> None:
     except Exception as e:
         task.error = str(e)
         task.emit(f"安装失败: {e}", status="failed", step="安装失败")
+
+
+def start_build_app_task(app_id: str) -> InstallTask:
+    """Run npm build script for an installed Node.js project (e.g. build:cached / build)."""
+    app = db.get_installed_app(app_id)
+    task_id = "bld-" + uuid.uuid4().hex[:10]
+    task = InstallTask(task_id, app_id, {})
+    with _manager_lock:
+        _tasks[task_id] = task
+
+    def _run() -> None:
+        try:
+            if not app or not os.path.isdir(app["install_dir"]):
+                raise RuntimeError("未找到该应用安装目录")
+            app_dir = Path(app["install_dir"])
+            env_info = detect_environment()
+            node_meta = _inspect_node_project_meta(app_dir, app["repo"], env_info)
+            bscript = node_meta.get("build_script")
+            npm_pkg_name = node_meta.get("npm_pkg_name") or ""
+            nvmrc_ver = node_meta.get("nvmrc_version") or ""
+            cur_node_ver = (env_info["tools"]["node"].get("version") or "").lstrip("v")
+            nvmrc_mismatch = bool(nvmrc_ver) and bool(cur_node_ver) and not cur_node_ver.startswith(nvmrc_ver.lstrip("v"))
+
+            def _switch_to_prebuilt_npm(reason_msg: str) -> bool:
+                if not npm_pkg_name:
+                    return False
+                task.emit(reason_msg, progress=25, step="切换预编译发行包")
+                settings = db.get_settings()
+                stop_installed_app(app_id)
+                _rmtree_safe(app_dir)
+                pkg_dir = _install_published_npm_pkg(task, npm_pkg_name, app_dir, env_info, settings)
+                if not pkg_dir:
+                    return False
+                fresh_meta = _inspect_node_project_meta(app_dir, app["repo"], env_info)
+                new_start = app.get("start_command") or ""
+                if fresh_meta.get("cli_example"):
+                    new_start = fresh_meta["cli_example"].replace(" --help", " mcp") if fresh_meta.get("is_mcp") else fresh_meta["cli_example"]
+                updated = {
+                    **app,
+                    "start_command": new_start,
+                    "meta": {
+                        **(app.get("meta") or {}),
+                        **fresh_meta,
+                        "node_bin_dir": (env_info["tools"]["node"].get("bin_dir") or ""),
+                    },
+                }
+                db.upsert_installed_app(updated)
+                task.result = updated
+                task.emit(
+                    f"✓ 已自动切换并安装官方预编译发行包 {npm_pkg_name}！无需再编译，现在可直接复制 MCP 配置或打开专属终端使用。",
+                    progress=100,
+                    step="已就绪",
+                    status="success",
+                )
+                return True
+
+            if nvmrc_mismatch and npm_pkg_name:
+                if _switch_to_prebuilt_npm(
+                    f"检测到源码编译锁死了特定 Node 版本 (.nvmrc: {nvmrc_ver}，本机为 {cur_node_ver})，正在自动切换为官方免编译 npm 发行包 ({npm_pkg_name})..."
+                ):
+                    return
+
+            if not bscript:
+                if npm_pkg_name and _switch_to_prebuilt_npm(f"未找到编译脚本，正在直接安装官方预编译包 ({npm_pkg_name})..."):
+                    return
+                raise RuntimeError("该项目 package.json 中未定义 build 或 build:cached 脚本")
+
+            tool_env = _build_tool_env(env_info)
+            npm_exe = env_info["tools"]["npm"].get("path") or ("npm.cmd" if platform.system() == "Windows" else "npm")
+            task.emit(f"正在使用 {env_info['tools']['node'].get('version') or 'Node'} 执行 npm run {bscript} ...", progress=20, step="编译构建")
+            rc = _run_stream_cmd(task, [npm_exe, "run", bscript], cwd=app_dir, env_extra={"PATH": tool_env["PATH"]})
+            if rc != 0:
+                if npm_pkg_name and _switch_to_prebuilt_npm(
+                    f"源码编译失败，正在自动兜底切换为官方已编译好的 npm 发行包 ({npm_pkg_name})..."
+                ):
+                    return
+                raise RuntimeError(f"编译构建失败 (退出码 {rc})，请查看上方日志")
+            task.emit("✓ 编译构建已完成！现在可以按卡片内的【新手使用教程】接入 AI 客户端或打开专属终端使用。", progress=100, step="构建完成", status="success")
+        except Exception as e:
+            task.error = str(e)
+            task.emit(f"构建未完成: {e}", status="failed", step="构建失败")
+
+    threading.Thread(target=_run, daemon=True).start()
+    return task
 
 
 def start_update_task(app_id: str) -> InstallTask:
@@ -1104,7 +1465,30 @@ def list_apps_with_runtime() -> List[Dict[str, Any]]:
                     a["running"] = False
                     a["runtime_logs"] = run.get_logs()[-60:] if run else []
             a["size_mb"] = _dir_size_mb(Path(a["install_dir"])) if a["exists_on_disk"] else 0.0
+            if a.get("install_type") == "git_node" and a["exists_on_disk"]:
+                node_meta = _inspect_node_project_meta(Path(a["install_dir"]), a["repo"])
+                if node_meta:
+                    a["meta"] = {**(a.get("meta") or {}), **node_meta}
     return apps
+
+
+def _resolve_app_cwd(app: Dict[str, Any], cmd: str) -> Optional[str]:
+    """Resolve working directory safely; only switch to exe.parent for release binaries inside install_dir."""
+    install_dir = app.get("install_dir") or ""
+    cwd = (app.get("meta") or {}).get("work_dir") or install_dir
+    if app.get("install_type") in ("release_binary", "winget_or_release") and install_dir:
+        m_exe = re.match(r'^"([^"]+)"', cmd)
+        if m_exe and os.path.isfile(m_exe.group(1)):
+            try:
+                exe_path = Path(m_exe.group(1)).resolve()
+                root_path = Path(install_dir).resolve()
+                exe_path.relative_to(root_path)
+                cwd = str(exe_path.parent)
+            except ValueError:
+                pass
+    if not cwd or not os.path.exists(cwd):
+        cwd = install_dir if (install_dir and os.path.exists(install_dir)) else None
+    return cwd
 
 
 def start_installed_app(app_id: str) -> Dict[str, Any]:
@@ -1124,17 +1508,17 @@ def start_installed_app(app_id: str) -> Dict[str, Any]:
 
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
+    saved_node_bin = (app.get("meta") or {}).get("node_bin_dir") or ""
+    if not saved_node_bin and app.get("install_type") == "git_node":
+        saved_node_bin = (detect_environment().get("tools", {}).get("node") or {}).get("bin_dir", "")
+    if saved_node_bin and os.path.isdir(saved_node_bin):
+        sep = ";" if platform.system() == "Windows" else ":"
+        env["PATH"] = saved_node_bin + sep + (env.get("PATH") or "")
     for k, v in (app.get("env") or {}).items():
         if v is not None:
             env[str(k)] = str(v)
 
-    # Resolve the best working directory (prefer executable's parent dir so relative assets like ./image are always found)
-    cwd = (app.get("meta") or {}).get("work_dir") or app["install_dir"]
-    m_exe = re.match(r'^"([^"]+)"', cmd)
-    if m_exe and os.path.isfile(m_exe.group(1)):
-        cwd = str(Path(m_exe.group(1)).parent)
-    if not cwd or not os.path.exists(cwd):
-        cwd = app["install_dir"] if os.path.exists(app["install_dir"]) else None
+    cwd = _resolve_app_cwd(app, cmd)
     kw: Dict[str, Any] = {
         "shell": True,
         "cwd": cwd,
@@ -1466,6 +1850,9 @@ def open_app_terminal(app_id: str) -> Dict[str, Any]:
         if sys_name == "Windows":
             venv_scripts = app_dir / ".venv" / "Scripts"
             path_parts = [str(work_dir), str(app_dir)]
+            saved_node_bin = (app.get("meta") or {}).get("node_bin_dir") or ""
+            if saved_node_bin and os.path.isdir(saved_node_bin):
+                path_parts.append(saved_node_bin)
             if venv_scripts.exists():
                 path_parts.insert(0, str(venv_scripts))
             extra_path = ";".join(path_parts)
@@ -1601,10 +1988,19 @@ def start_dep_install_task(dep_id: str) -> InstallTask:
                     "--accept-source-agreements",
                 ],
             )
-            if rc != 0:
-                raise RuntimeError(f"Winget 安装返回码 {rc}（提示：若已安装最新版可忽略；部分系统级依赖如 Docker 可能需要弹窗授权 UAC）")
-            detect_environment(force_refresh=True)
-            task.emit(f"✓ {name} 安装完成！若刚安装 Docker/Node，建议重启一次 GitStore 以识别最新系统环境变量。", progress=100, step="依赖补齐完成", status="success")
+            if rc == 0 or _is_winget_up_to_date(rc, task.logs):
+                env_now = detect_environment(force_refresh=True)
+                tool_info = (env_now.get("tools") or {}).get(dep_id.lower()) or {}
+                ver = tool_info.get("version") or "最新版"
+                if rc != 0:
+                    task.emit(f"✓ {name} 在你的电脑上已经是最新版本（GitStore 已自动识别并接管 {ver}），无需重复安装或手动修改环境变量！")
+                else:
+                    task.emit(f"✓ {name} 安装/升级完成（已即时识别 {ver}），无需重启软件即可直接使用！")
+                if tool_info.get("shadowed_by"):
+                    task.emit(f"ℹ️ 检测到电脑上另有旧版 {tool_info['shadowed_by']}，GitStore 已自动绕过旧版并优先使用 {ver}，你无需任何手动操作。")
+                task.emit("依赖环境已就绪，现在可以返回直接一键安装软件啦！", progress=100, step="依赖已就绪", status="success")
+            else:
+                raise RuntimeError(f"Winget 安装返回码 {rc}（部分系统级依赖如 Docker 可能需要点击管理员授权弹窗 UAC，或检查网络连接后重试）")
         except Exception as e:
             task.error = str(e)
             task.emit(f"依赖安装未完成: {e}", status="failed", step="安装失败")
@@ -1633,6 +2029,18 @@ def diagnose_log(log_text: str) -> Dict[str, Any]:
             "fix": "请卸载该应用后重新点击【一键安装】（GitStore 已自动按本机 CPU 架构强过滤），或在详情页【选择 Release 安装包】下拉框中手动选择带 x64 / amd64 / x86_64 标识的版本。",
         })
 
+    if (
+        "2316632107" in low
+        or "找不到可用的升级" in log_text
+        or "配置的源中没有可用的较新的包版本" in log_text
+        or "no available upgrade found" in low
+    ):
+        findings.append({
+            "title": "系统已安装最新版本（无需重复升级）",
+            "reason": "微软 Winget 检测到你的电脑上已经安装了最新版本；如果之前软件仍提示版本过旧，通常是电脑里同时装了 nvm 等旧版本工具抢占了默认顺序。",
+            "fix": "无需手动改环境变量！点击【环境体检 -> 刷新环境】即可由 GitStore 自动接管电脑上的最新版。",
+        })
+
     if "address already in use" in low or "eaddrinuse" in low or "10048" in low:
         findings.append({
             "title": "端口被其他程序占用",
@@ -1645,7 +2053,19 @@ def diagnose_log(log_text: str) -> Dict[str, Any]:
             "reason": "该项目的 requirements.txt 可能漏写了部分依赖包。",
             "fix": "可打开应用沙箱目录，在目录内运行 `.venv\\Scripts\\pip install <缺失模块名>` 补装即可。",
         })
-    if "unsupported engine" in low or "node" in low and ("18" in low or "20" in low or "ebadengine" in low or "syntaxerror" in low):
+    if "enoent" in low and "package.json" in low:
+        findings.append({
+            "title": "启动目录未找到 package.json",
+            "reason": "npm 在当前工作目录找不到项目的 package.json（常见于启动工作目录选错，或项目是包含子目录的 monorepo）。",
+            "fix": "GitStore 已修复外部 npm 启动目录误覆盖问题，请直接重新点击【一键启动】；若仍提示找不到，可点【⋯ 更多 → 专属终端】查看目录结构。",
+        })
+    if (
+        "unsupported engine" in low
+        or "ebadengine" in low
+        or "not compatible with your version of node" in low
+        or bool(re.search(r"requires?\s+node(?:\.js)?\s*(?:>=|>|v?\d)", low))
+        or bool(re.search(r"node(?:\.js)?\s*(?:>=|>)\s*(?:18|20|22|24)", low))
+    ):
         findings.append({
             "title": "本机 Node.js 版本过旧",
             "reason": "当前电脑的 Node.js 版本低于项目要求（大多数新项目需要 Node 18 或 20 LTS）。",
@@ -1669,7 +2089,22 @@ def diagnose_log(log_text: str) -> Dict[str, Any]:
             "reason": "部分 C++/Rust/AI 软件需要微软 Visual C++ 2015-2022 运行库。",
             "fix": "在终端运行 `winget install Microsoft.VCRedist.2015+.x64` 或安装微软常用运行库合集即可解决。",
         })
-    if "缺少" in log_text or "missing" in low or "manifest.json" in low:
+    if ".nvmrc" in low or "pinned in .nvmrc" in low:
+        findings.append({
+            "title": "源码编译要求锁定的特定 Node 版本 (.nvmrc)",
+            "reason": "该项目的源码构建脚本锁死了开发者使用的精确 Node 版本，与本机最新版 Node 不同。",
+            "fix": "GitStore 已支持自动绕过源码编译，直接切换安装官方已编译好的 npm 发行包！直接再点一次【🔨 一键编译构建】（或卸载重装）即可自动完成。",
+        })
+
+    if "compiled runtime is missing" in low or ("npm run build" in low) or ("run `" in low and "build" in low):
+        findings.append({
+            "title": "项目源码尚未编译构建",
+            "reason": "该开源项目拉取的是原始源码，需要先执行一次编译（build）生成 dist 运行文件后才能启动。",
+            "fix": "直接点击卡片上的【🔨 一键编译构建】按钮等待完成；如果这是 MCP/命令行工具，编译后请按卡片内的【新手使用教程】接入 AI 客户端或打开专属终端使用。",
+        })
+
+    is_runtime_missing_err = "compiled runtime is missing" in low or "npm error" in low
+    if (not is_runtime_missing_err) and ("缺少" in log_text or "missing" in low or "manifest.json" in low):
         findings.append({
             "title": "缺少配套资源文件夹或压缩包选错",
             "reason": "程序运行需要同级目录下的资源文件，不能只下单独的 .exe。",

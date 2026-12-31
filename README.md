@@ -15,7 +15,8 @@
 - **多形态自动适配**：
   - 绿色免装软件 / 官方安装器 / Winget
   - Python 源码与包（独立 `.venv` 虚拟环境，绝不污染系统全局环境）
-  - Node.js 项目 / Docker 与 Docker Compose
+  - Node.js 应用与 **MCP / CLI 工具**：自动识别 `mcp.json` / `mcpName` / `bin` 等特征，**优先直接安装已发布的官方预编译 npm 包**（`--ignore-scripts`，避开源码 `.nvmrc` 版本锁死与 `prebuild-install` 卡死），并支持一键编译构建（`POST /api/installed/build`）；已安装卡片内自动生成可直接复制的 `mcp.json` 接入配置（适配 Cursor / Claude Code / Antigravity 等）与终端命令新手教程
+  - Docker 与 Docker Compose
   - 浏览器扩展（自动定位 `manifest.json`、支持 `--load-extension` 独立试用窗口与官方商店直达）
   - VS Code 扩展（`.vsix` 自动调用 `code --install-extension` 装入编辑器）
   - 油猴脚本（`.user.js`）
@@ -23,9 +24,11 @@
 
 ### 3. 安全与可靠性设计
 - **官方直连 SHA256 校验**：使用国内加速镜像下载完成后，优先比对 GitHub 官方直连校验值，发现篡改或不一致时自动删除文件并中止安装。
-- **本地防跨站 CSRF 保护**：每次启动随机生成 `SESSION_TOKEN` 并注入页面，所有 `POST` 写接口强校验 `X-GitStore-Token` 与同源 `Origin` / `Referer`，静态与 API 响应均附带 `X-Frame-Options: DENY` 和 `X-Content-Type-Options: nosniff`。
-- **智能容错与跨平台路径自愈**：
+- **本地防跨站 CSRF 保护与无感令牌刷新**：每次启动随机生成 `SESSION_TOKEN` 并注入页面，所有 `POST` 写接口强校验 `X-GitStore-Token` 与同源 `Origin` / `Referer`，静态与 API 响应均附带 `X-Frame-Options: DENY` 和 `X-Content-Type-Options: nosniff`；后端重启后旧页面遇到 `403` 会自动从同源刷新令牌并无感重试。
+- **智能容错、多版本接管与跨平台路径自愈**：
   - 默认安装根目录自动适配当前系统用户目录（`~/GitStoreApps`），自动修复跨电脑/无效盘符路径；
+  - 多路径自动探测并选择本机最高版本 Node.js / `npm`（自动绕过排在 `PATH` 前面的旧版 `nvm` 并在子进程中注入最新版 `PATH`）；刷新环境时自动同步 Windows 注册表 `PATH` 无需重启软件；
+  - 识别微软 Winget「已是最新版」返回码（如 `2316632107`）为成功并给出大白话提示；
   - Web 应用自动检测端口冲突并切换至空闲端口；
   - 国内镜像源（GitHub 代理、PyPI 清华源、npm 淘宝源）支持一键切换，失败时自动回退官方直连；
   - GitHub 匿名 API 触发限流（403）时，自动启用无频率限制的 Releases 页面解析回退。
@@ -40,7 +43,8 @@
 - **横向 PK 对比 / 快捷收藏 / 最近浏览**：多项目并排对比星标、健康度、安装方式与兼容性。
 - **装机清单 JSON 导入导出 & 批量安装队列**：服务端持久化批量任务队列，支持失败自动重试与中途取消。
 - **已安装应用统一管理**：一键启动 / 停止 / 全部停止、进程 PID 跨重启找回、一键检查新版更新、创建桌面快捷方式、打开预激活专属终端、可视化打开 `.env` 配置。
-- **GBK / UTF-8 自动解码日志与智能报错诊断**：兼容 Windows 中文系统原生报错编码，自动识别架构不匹配、端口占用、缺模块、Node 版本过旧、网络超时、缺 VC++ 运行库及缺配套资源文件夹等问题并给出修复建议。
+- **秒开首屏与流畅加载过渡**：后台异步体检本机环境（`get_environment_fast` + 并发加锁去重），首屏精选列表冷启动从 ~12s 降至 <1s；内置顶部渐变流动进度条、深浅主题自适应呼吸骨架屏与卡片淡入动画，切换榜单/分类/搜索均提供分场景中文提示。
+- **GBK / UTF-8 自动解码日志与精准报错诊断**：兼容 Windows 中文系统原生报错编码，修复 `git_node` / `git_python_venv` 启动工作目录误覆盖及年份数字误报问题；自动识别架构不匹配、端口占用、缺模块、Node 版本过旧、`.nvmrc` 锁死、源码未编译、`package.json` 缺失、Winget 已装最新版、网络超时、缺 VC++ 运行库及缺配套资源文件夹等问题并给出修复建议。
 - **推广与体验**：HTML5 Canvas 高清安利海报生成器（3:4 竖版 / 16:9 横版）、深色 / 浅色主题切换、全局快捷键（`/` 搜索、`Esc` 关闭）。
 
 ---
@@ -110,12 +114,23 @@
 ## 开发与测试
 
 ```bash
-# 运行核心单元测试（10 项：CSRF、路径自愈、打包路径隔离、架构硬过滤、GBK/UTF-8 解码、SHA256、端口探测、诊断规则等）
+# 运行核心单元测试（16 项：CSRF、路径自愈、打包路径隔离、架构硬过滤、GBK/UTF-8 解码、Node 多版本自动接管、Winget 已装识别、启动 cwd 保护、MCP/CLI 识别与构建诊断、SHA256、端口探测等）
 python -m unittest discover -s tests -v
 
 # 桌面端无界面自检（打包后同样支持 GitStore.exe --smoke-test --smoke-out report.json）
 python desktop.py --smoke-test
 ```
+
+---
+
+## 更新日志
+
+### 2026-12-31
+- **首屏加载提速与过渡动画**：新增 `get_environment_fast()` 后台异步环境体检与并发锁去重，首页冷启动响应从 ~12s 降至 <1s；增加顶部渐变流动加载条、深浅双主题呼吸骨架屏及分场景提示。
+- **MCP / CLI 工具识别与预编译 npm 优先安装**：安装前如实标注无独立窗口；优先直接安装官方预编译 npm 发行包（`--ignore-scripts` 防 `prebuild-install` 卡死），遇到 `.nvmrc` 锁死版本时自动兜底切换；已安装卡片内新增【一键编译构建】（`POST /api/installed/build`）、可直接复制的 `mcp.json` 配置、终端示例命令与 4 步新手使用说明。
+- **Node.js 多版本自动接管 & Winget 优化**：自动扫描并选用本机最高版本 Node/npm（自动绕过旧版 `nvm`），刷新环境同步 Windows 注册表 `PATH`；将 Winget「已是最新版」（`2316632107`）识别为成功提示。
+- **稳定性与体验修复**：后端重启后前端自动无感刷新 CSRF 令牌；修复 `start_installed_app` 工作目录误覆盖、`diagnose_log` 年份 `2026` 误报、弹窗报错卡在 10% 及桌面端外链 `apiPost` 调用错误。
+- **测试扩展**：核心单元测试从 10 项扩充至 16 项，全部通过。
 
 ---
 

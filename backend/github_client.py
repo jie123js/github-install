@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import db, translator
 from .paths import get_bundle_dir
-from .system_env import detect_environment, evaluate_compatibility
+from .system_env import detect_environment, evaluate_compatibility, get_environment_fast
 
 BASE_DIR = get_bundle_dir()
 RECIPES_PATH = BASE_DIR / "data" / "recipes.json"
@@ -244,7 +244,7 @@ def _curated_as_enriched(env: Dict[str, Any], installed_ids: set, category: str 
 
 
 def get_rankings(period: str = "curated", language: str = "", category: str = "all", sort: str = "stars", page: int = 1, target_lang: str = "zh-CN") -> Dict[str, Any]:
-    env = detect_environment()
+    env = get_environment_fast()
     installed_ids = {a["app_id"].lower() for a in db.list_installed_apps()}
 
     if period == "curated":
@@ -369,7 +369,7 @@ def parse_github_repo_input(query: str) -> Optional[str]:
 
 
 def search_repositories(query: str, language: str = "", category: str = "all", sort: str = "stars", page: int = 1, target_lang: str = "zh-CN") -> Dict[str, Any]:
-    env = detect_environment()
+    env = get_environment_fast()
     installed_ids = {a["app_id"].lower() for a in db.list_installed_apps()}
     q_clean = query.strip()
     curated_total = len(load_recipes())
@@ -1018,18 +1018,57 @@ def analyze_repository(repo_id: str, target_lang: str = "zh-CN") -> Dict[str, An
                 ]
         elif "package.json" in file_set:
             detected_strategy = "git_node"
-            install_mode = "guided_steps"
-            install_mode_label = "🟡 Node.js 应用 · 自动装依赖并启动服务"
-            strategy_label = "智能识别：Node.js 项目一键拉取与装依赖"
-            steps_desc = [
-                "克隆项目源码到独立沙箱目录",
-                "自动使用国内 npm 镜像源执行 npm install 安装依赖",
-                "自动识别 dev / start 启动命令，装完点启动并在日志中查看访问地址",
-            ]
-            guided_steps = [
-                {"step": "1", "title": "检查 Node.js 版本（推荐 Node 18/20 LTS）", "desc": "如本机 Node 版本过旧，可直接点下方【一键升级 Node.js LTS】。"},
-                {"step": "2", "title": "一键启动并查看本地访问地址", "desc": "启动后若为网页应用，日志里会显示 http://localhost:xxxx 链接，点击即可访问。"},
-            ]
+            is_mcp_repo = (
+                "mcp.json" in file_set
+                or ".cursor-plugin" in file_set
+                or ".claude-plugin" in file_set
+                or bool(topics_low & {"mcp", "mcp-server", "model-context-protocol"})
+                or "mcp server" in desc_low
+                or "model context protocol" in desc_low
+            )
+            is_cli_repo = (not is_mcp_repo) and (
+                bool(topics_low & {"cli", "command-line", "terminal"})
+                or any(k in desc_low for k in ("command-line", "command line", "cli tool", "from your terminal"))
+            )
+            if is_mcp_repo:
+                install_mode = "guided_steps"
+                install_mode_label = "🔌 MCP / AI 命令行工具 · 无独立窗口，装完按向导接入"
+                strategy_label = "智能识别：MCP Server / CLI 工具（需接入 AI 客户端或终端使用）"
+                steps_desc = [
+                    "克隆项目源码到独立沙箱目录，自动使用最新版 Node.js 安装依赖",
+                    "若项目包含 build / build:cached 构建脚本，将自动编译运行时",
+                    "装完后在【已安装管理】提供一键复制的 MCP 接入配置与终端命令教程",
+                ]
+                guided_steps = [
+                    {"step": "1", "title": "注意：此类工具没有独立桌面窗口或网页界面", "desc": "它是给 Cursor / Claude Code / Antigravity 等 AI 助手调用的扩展能力，或在命令行里直接运行。"},
+                    {"step": "2", "title": "装完一键复制 MCP 配置接入 AI 客户端", "desc": "安装完成后在【已安装管理】卡片内点击【📋 复制 MCP 配置】，粘贴到你的 AI 工具 MCP 设置即可。"},
+                    {"step": "3", "title": "也可直接在专属终端里敲命令使用", "desc": "点击卡片上的【💻 打开专属终端】，复制示例命令即可体验 CLI 功能。"},
+                ]
+            elif is_cli_repo:
+                install_mode = "guided_steps"
+                install_mode_label = "💻 命令行工具 · 装完在专属终端运行"
+                strategy_label = "智能识别：Node.js 命令行工具（无图形界面）"
+                steps_desc = [
+                    "克隆项目源码到独立沙箱目录，自动安装依赖并在需要时编译",
+                    "装完后在【已安装管理】点击【💻 打开专属终端】运行命令",
+                ]
+                guided_steps = [
+                    {"step": "1", "title": "此类项目为命令行工具（无弹窗界面）", "desc": "安装完成后直接打开专属终端输入命令即可使用。"},
+                    {"step": "2", "title": "查看卡片内新手教程与示例命令", "desc": "我们会自动读取 package.json 生成可直接复制的运行命令。"},
+                ]
+            else:
+                install_mode = "guided_steps"
+                install_mode_label = "🟡 Node.js 应用 · 自动装依赖并启动服务"
+                strategy_label = "智能识别：Node.js 项目一键拉取与装依赖"
+                steps_desc = [
+                    "克隆项目源码到独立沙箱目录",
+                    "自动使用国内 npm 镜像源执行 npm install 安装依赖",
+                    "自动识别 dev / start 启动命令，装完点启动并在日志中查看访问地址",
+                ]
+                guided_steps = [
+                    {"step": "1", "title": "检查 Node.js 版本（推荐 Node 18/20 LTS）", "desc": "如本机 Node 版本过旧，可直接点下方【一键升级 Node.js LTS】。"},
+                    {"step": "2", "title": "一键启动并查看本地访问地址", "desc": "启动后若为网页应用，日志里会显示 http://localhost:xxxx 链接，点击即可访问。"},
+                ]
         else:
             detected_strategy = "git_clone_only"
             install_mode = "guided_steps"

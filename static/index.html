@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
+  <div id="topProgressBar" class="top-progress-bar active" aria-hidden="true"><div class="top-progress-inner"></div></div>
   <div class="app-shell">
     <!-- Sidebar -->
     <aside class="sidebar">
@@ -211,8 +212,20 @@
         <!-- Search status / Warning Banner -->
         <div class="info-banner hidden" id="listStatusBanner"></div>
 
-        <!-- Repo Grid -->
-        <div class="repo-grid" id="repoGrid"></div>
+        <!-- Repo Grid (instant initial skeleton prevents blank screen on cold load) -->
+        <div class="repo-grid" id="repoGrid">
+          <div class="loading-status-banner">
+            <span class="loading-spinner" aria-hidden="true"></span>
+            <span class="loading-status-text">正在加载开源软件精选库...</span>
+            <span class="loading-status-sub">首次进入同时在后台体检本机环境，请稍候</span>
+          </div>
+          <div class="skeleton-card"><div class="sk-head"><div class="sk-avatar"></div><div class="sk-meta"><div class="sk-line sk-w60"></div><div class="sk-line sk-w40"></div></div></div><div class="sk-line sk-w90"></div><div class="sk-line sk-w75"></div><div class="sk-pills"><div class="sk-pill"></div><div class="sk-pill"></div></div><div class="sk-foot"><div class="sk-btn"></div><div class="sk-btn sk-btn-sm"></div></div></div>
+          <div class="skeleton-card"><div class="sk-head"><div class="sk-avatar"></div><div class="sk-meta"><div class="sk-line sk-w60"></div><div class="sk-line sk-w40"></div></div></div><div class="sk-line sk-w90"></div><div class="sk-line sk-w75"></div><div class="sk-pills"><div class="sk-pill"></div><div class="sk-pill"></div></div><div class="sk-foot"><div class="sk-btn"></div><div class="sk-btn sk-btn-sm"></div></div></div>
+          <div class="skeleton-card"><div class="sk-head"><div class="sk-avatar"></div><div class="sk-meta"><div class="sk-line sk-w60"></div><div class="sk-line sk-w40"></div></div></div><div class="sk-line sk-w90"></div><div class="sk-line sk-w75"></div><div class="sk-pills"><div class="sk-pill"></div><div class="sk-pill"></div></div><div class="sk-foot"><div class="sk-btn"></div><div class="sk-btn sk-btn-sm"></div></div></div>
+          <div class="skeleton-card"><div class="sk-head"><div class="sk-avatar"></div><div class="sk-meta"><div class="sk-line sk-w60"></div><div class="sk-line sk-w40"></div></div></div><div class="sk-line sk-w90"></div><div class="sk-line sk-w75"></div><div class="sk-pills"><div class="sk-pill"></div><div class="sk-pill"></div></div><div class="sk-foot"><div class="sk-btn"></div><div class="sk-btn sk-btn-sm"></div></div></div>
+          <div class="skeleton-card"><div class="sk-head"><div class="sk-avatar"></div><div class="sk-meta"><div class="sk-line sk-w60"></div><div class="sk-line sk-w40"></div></div></div><div class="sk-line sk-w90"></div><div class="sk-line sk-w75"></div><div class="sk-pills"><div class="sk-pill"></div><div class="sk-pill"></div></div><div class="sk-foot"><div class="sk-btn"></div><div class="sk-btn sk-btn-sm"></div></div></div>
+          <div class="skeleton-card"><div class="sk-head"><div class="sk-avatar"></div><div class="sk-meta"><div class="sk-line sk-w60"></div><div class="sk-line sk-w40"></div></div></div><div class="sk-line sk-w90"></div><div class="sk-line sk-w75"></div><div class="sk-pills"><div class="sk-pill"></div><div class="sk-pill"></div></div><div class="sk-foot"><div class="sk-btn"></div><div class="sk-btn sk-btn-sm"></div></div></div>
+        </div>
 
         <!-- Load More / Pagination -->
         <div class="load-more-wrap hidden" id="loadMoreWrap">

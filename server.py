@@ -395,6 +395,13 @@ class GitStoreHandler(BaseHTTPRequestHandler):
                 task = installer.start_update_task(app_id)
                 return self._send_json({"task_id": task.task_id, "status": task.status})
 
+            if path == "/api/installed/build":
+                app_id = str(body.get("app_id") or "")
+                if not app_id:
+                    return self._send_json({"error": "缺少 app_id"}, status=400)
+                task = installer.start_build_app_task(app_id)
+                return self._send_json({"task_id": task.task_id, "status": task.status})
+
             if path == "/api/installed/trial-extension":
                 app_id = str(body.get("app_id") or "")
                 return self._send_json(installer.launch_extension_trial(app_id))

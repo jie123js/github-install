@@ -84,6 +84,26 @@ function getSessionToken() {
   return meta ? meta.getAttribute("content") || "" : "";
 }
 
+async function refreshSessionToken() {
+  try {
+    const res = await fetch("/", { cache: "no-store" });
+    if (!res.ok) return "";
+    const html = await res.text();
+    const m = html.match(/<meta\s+name="gitstore-token"\s+content="([^"]+)"/i);
+    if (!m || !m[1]) return "";
+    let meta = document.querySelector('meta[name="gitstore-token"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.setAttribute("name", "gitstore-token");
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute("content", m[1]);
+    return m[1];
+  } catch {
+    return "";
+  }
+}
+
 async function api(url, opts = {}) {
   const token = getSessionToken();
   const headers = {
@@ -92,6 +112,12 @@ async function api(url, opts = {}) {
     ...(opts.headers || {}),
   };
   const res = await fetch(url, { ...opts, headers });
+  if (res.status === 403 && !opts._retried) {
+    const fresh = await refreshSessionToken();
+    if (fresh) {
+      return api(url, { ...opts, _retried: true });
+    }
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
   return data;
@@ -286,6 +312,24 @@ function clearSearchAndReload() {
   loadDiscover(false);
 }
 
+function setTopLoading(active) {
+  const bar = $("#topProgressBar");
+  if (!bar) return;
+  bar.classList.toggle("active", Boolean(active));
+}
+
+function renderSkeletonGrid(grid, hintText = "正在加载开源软件列表...", subText = "首次进入同时在后台体检本机环境", count = 8) {
+  if (!grid) return;
+  const skCard = `<div class="skeleton-card"><div class="sk-head"><div class="sk-avatar"></div><div class="sk-meta"><div class="sk-line sk-w60"></div><div class="sk-line sk-w40"></div></div></div><div class="sk-line sk-w90"></div><div class="sk-line sk-w75"></div><div class="sk-pills"><div class="sk-pill"></div><div class="sk-pill"></div></div><div class="sk-foot"><div class="sk-btn"></div><div class="sk-btn sk-btn-sm"></div></div></div>`;
+  grid.innerHTML =
+    `<div class="loading-status-banner">` +
+    `<span class="loading-spinner" aria-hidden="true"></span>` +
+    `<span class="loading-status-text">${esc(hintText)}</span>` +
+    (subText ? `<span class="loading-status-sub">${esc(subText)}</span>` : "") +
+    `</div>` +
+    skCard.repeat(count);
+}
+
 /* ---- Discover / Rankings / Search ---- */
 async function loadDiscover(append = false) {
   const seq = ++state.discoverSeq;
@@ -298,11 +342,19 @@ async function loadDiscover(append = false) {
     state.page = 1;
     banner.classList.add("hidden");
     loadMoreWrap.classList.add("hidden");
-    grid.innerHTML = `<div class="loading-box">${esc(window.t("loading_rank", state.lang))}</div>`;
+    setTopLoading(true);
+    const hint = state.searchQuery
+      ? `正在全站搜索「${state.searchQuery}」并智能匹配安装方案...`
+      : state.period === "curated"
+        ? "正在加载官方精选开源软件库..."
+        : "正在拉取 GitHub 实时趋势榜单，请稍候...";
+    const sub = state.searchQuery || state.period !== "curated" ? "实时接口受网络影响，通常需 1~3 秒" : "首次打开更快，后台同步体检本机环境";
+    renderSkeletonGrid(grid, hint, sub, 8);
   } else {
     state.page += 1;
     loadMoreBtn.disabled = true;
     loadMoreBtn.textContent = "正在加载下一页...";
+    setTopLoading(true);
   }
 
   try {
@@ -368,6 +420,8 @@ async function loadDiscover(append = false) {
     loadMoreBtn.textContent = "加载更多开源项目 ↓";
     if (!append) grid.innerHTML = `<div class="empty-box">加载失败：${esc(err.message)}</div>`;
     else toast(err.message, "error");
+  } finally {
+    if (seq === state.discoverSeq) setTopLoading(false);
   }
 }
 
@@ -836,7 +890,10 @@ async function startDepInstallFlow(depId, depName) {
   modal.classList.remove("hidden");
   $("#installModalTitle").textContent = `🧰 正在一键补齐前置依赖：${depName}`;
   $("#installModalStep").textContent = "调用系统包管理器...";
+  $("#installFriendlyTitle").textContent = "正在调用微软官方 Winget 补齐系统依赖，请稍候...";
+  $("#installFriendlySub").textContent = "系统级运行环境由微软官方 Winget 安装/升级；如系统弹出管理员授权（UAC）窗口，请点击【是】允许。";
   term.innerHTML = "";
+  term.classList.add("hidden");
   fill.style.width = "10%";
   pct.textContent = "10%";
   cancelBtn.classList.remove("hidden");
@@ -850,6 +907,12 @@ async function startDepInstallFlow(depId, depName) {
     });
     attachTaskStream(started.task_id, { id: `dep/${depId}`, name: depName, install_type: "dependency" });
   } catch (err) {
+    $("#installModalStep").textContent = "启动失败";
+    $("#installFriendlyTitle").textContent = "❌ 无法启动依赖安装";
+    $("#installFriendlySub").textContent = err.message;
+    term.textContent = `[错误] ${err.message}`;
+    term.classList.remove("hidden");
+    cancelBtn.classList.add("hidden");
     toast(err.message, "error");
   }
 }
@@ -1105,6 +1168,11 @@ function attachTaskStream(taskId, info) {
         loadEnv(true);
         return;
       }
+      if (info.install_type === "build") {
+        toast(`🎉 ${info.name} 编译构建完成！请按卡片内教程接入 AI 客户端或打开专属终端使用`, "success");
+        loadInstalled();
+        return;
+      }
       renderPostInstallWizard(info, msg.result);
       const isDirect = !["browser_extension", "userscript", "vscode_extension"].includes((msg.result && msg.result.install_type) || info.install_type);
       if (isDirect) {
@@ -1155,7 +1223,10 @@ async function startInstallFlow(info, envObj, selectedAsset = null) {
   modal.classList.remove("hidden");
   $("#installModalTitle").textContent = `正在一键安装：${info.name}`;
   $("#installModalStep").textContent = "初始化沙箱任务...";
+  $("#installFriendlyTitle").textContent = "正在为你准备安装环境，请稍候...";
+  $("#installFriendlySub").textContent = "绿色免装包与 Python 虚拟环境会存放在独立目录中；系统安装器/Winget 将按系统标准方式安装。";
   term.innerHTML = "";
+  term.classList.add("hidden");
   fill.style.width = "5%";
   pct.textContent = "5%";
   cancelBtn.classList.remove("hidden");
@@ -1169,7 +1240,12 @@ async function startInstallFlow(info, envObj, selectedAsset = null) {
     });
     attachTaskStream(started.task_id, info);
   } catch (err) {
+    $("#installModalStep").textContent = "启动失败";
+    $("#installFriendlyTitle").textContent = "❌ 无法启动安装任务";
+    $("#installFriendlySub").textContent = err.message;
     term.textContent = `[错误] ${err.message}`;
+    term.classList.remove("hidden");
+    cancelBtn.classList.add("hidden");
     toast(err.message, "error");
   }
 }
@@ -1240,7 +1316,13 @@ function renderInstalledList() {
       const isBrowserExt = app.install_type === "browser_extension";
       const isUserscript = app.install_type === "userscript";
       const isVscodeExt = app.install_type === "vscode_extension";
+      const isMcpCli = meta.app_kind === "mcp_cli" || meta.app_kind === "cli";
       const extDir = meta.extension_dir || app.install_dir;
+      const typeLabel = meta.app_kind === "mcp_cli"
+        ? "MCP / 命令行工具（需接入 AI 客户端或终端）"
+        : meta.app_kind === "cli"
+          ? "命令行工具（需在终端运行）"
+          : humanInstallType(app.install_type);
 
       let primaryAction = "";
       if (isBrowserExt) {
@@ -1253,6 +1335,12 @@ function renderInstalledList() {
         primaryAction = `<a class="btn btn-primary btn-sm" href="${esc(storeLinks.userscript_url || app.launch_url || "#")}" target="_blank">🐒 唤起油猴安装</a>`;
       } else if (isVscodeExt) {
         primaryAction = `<span class="badge badge-ok" style="padding:7px 10px;">✓ 已装入 VS Code</span>`;
+      } else if (isMcpCli) {
+        primaryAction = `
+          ${meta.needs_build && meta.build_script ? `<button class="btn btn-primary btn-sm" data-app-act="build" data-id="${esc(app.app_id)}">🔨 一键编译构建</button>` : ""}
+          <button class="btn btn-secondary btn-sm" data-app-act="terminal" data-id="${esc(app.app_id)}">💻 打开专属终端</button>
+          ${meta.mcp_config_snippet ? `<button class="btn btn-success btn-sm" data-app-act="copy_mcp" data-id="${esc(app.app_id)}">📋 复制 MCP 配置</button>` : ""}
+        `;
       } else {
         primaryAction = app.running
           ? `<button class="btn btn-danger btn-sm" data-app-act="stop" data-id="${esc(app.app_id)}">⏹ 停止运行</button>`
@@ -1266,18 +1354,29 @@ function renderInstalledList() {
           </div>`
         : "";
 
+      const mcpGuideHtml = isMcpCli && meta.usage_guide && meta.usage_guide.length
+        ? `<div class="wizard-box" style="margin-top:12px;padding:12px 14px;">
+            <div style="font-size:13px;font-weight:700;margin-bottom:6px;">📖 新手使用说明（本软件没有独立窗口，按以下步骤使用）：</div>
+            <ol style="margin:0 0 8px 18px;padding:0;line-height:1.65;font-size:12.5px;" class="muted">
+              ${meta.usage_guide.map((g) => `<li>${esc(g)}</li>`).join("")}
+            </ol>
+            ${meta.cli_example ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:12px;"><span class="muted">终端命令：</span><code style="padding:3px 7px;border-radius:6px;background:rgba(15,23,42,0.45);word-break:break-all;">${esc(meta.cli_example)}</code><button class="btn btn-ghost btn-sm" data-app-act="copy_cli" data-id="${esc(app.app_id)}">复制命令</button></div>` : ""}
+            ${meta.mcp_config_snippet ? `<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12.5px;color:#38bdf8;">查看 MCP 接入配置 JSON（适用于 Cursor / Claude Code / Antigravity）</summary><pre style="margin:8px 0 0;padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);font-size:12px;overflow:auto;">${esc(meta.mcp_config_snippet)}</pre></details>` : ""}
+          </div>`
+        : "";
+
       return `
       <div class="installed-card" data-installed-card="${esc(app.app_id)}">
         <div class="installed-top">
           <div>
             <div class="installed-title">
               <span>${esc(app.name)}</span>
-              <span class="status-pill ${app.running ? "running" : "stopped"}">${app.running ? "● 运行中" : isBrowserExt ? "🧩 浏览器插件" : isVscodeExt ? "🔌 VS Code 插件" : isUserscript ? "🐒 油猴脚本" : "○ 未启动"}</span>
+              <span class="status-pill ${app.running ? "running" : "stopped"}">${app.running ? "● 运行中" : isBrowserExt ? "🧩 浏览器插件" : isVscodeExt ? "🔌 VS Code 插件" : isUserscript ? "🐒 油猴脚本" : isMcpCli ? "🔌 MCP / 命令行工具" : "○ 未启动"}</span>
               ${meta.sha256_verified === true ? `<span class="badge badge-ok" title="已通过 GitHub 官方 SHA256 完整性校验">✓ SHA256 已校验</span>` : ""}
               ${state.updateMap[app.app_id] && state.updateMap[app.app_id].has_update ? `<span class="badge badge-warn">🆕 有新版 ${esc(state.updateMap[app.app_id].latest_tag)}</span>` : ""}
             </div>
             <div class="installed-meta">
-              <span>类型: ${esc(humanInstallType(app.install_type))}</span>
+              <span>类型: ${esc(typeLabel)}</span>
               <span>占用空间: ${fmtSize(app.size_mb)}</span>
               ${meta.installed_tag ? `<span>版本: ${esc(meta.installed_tag)}</span>` : ""}
               <span title="${esc(app.install_dir)}">位置: ${esc(app.install_dir)}</span>
@@ -1288,11 +1387,13 @@ function renderInstalledList() {
             ${primaryAction}
             ${state.updateMap[app.app_id] && state.updateMap[app.app_id].has_update ? `<button class="btn btn-primary btn-sm" data-app-act="update" data-id="${esc(app.app_id)}">⬆️ 升级到新版</button>` : ""}
             ${app.launch_url && !isUserscript ? `<a class="btn btn-success btn-sm" href="${esc(app.launch_url)}" target="_blank">🌐 打开界面</a>` : ""}
-            ${!isBrowserExt && !isUserscript && !isVscodeExt ? `<button class="btn btn-secondary btn-sm" data-app-act="shortcut" data-id="${esc(app.app_id)}" title="在桌面生成一个图标，以后双击桌面直接用">📌 放桌面图标</button>` : ""}
+            ${!isBrowserExt && !isUserscript && !isVscodeExt && !isMcpCli ? `<button class="btn btn-secondary btn-sm" data-app-act="shortcut" data-id="${esc(app.app_id)}" title="在桌面生成一个图标，以后双击桌面直接用">📌 放桌面图标</button>` : ""}
             <button class="btn btn-secondary btn-sm" data-app-act="open" data-id="${esc(app.app_id)}">📂 打开目录</button>
             <div class="more-menu-wrap">
               <button class="btn btn-ghost btn-sm" data-toggle-more="${esc(app.app_id)}" title="更新、终端、配置与卸载">⋯ 更多 ▾</button>
               <div class="more-dropdown hidden">
+                ${isMcpCli ? `<button class="more-item" data-app-act="start" data-id="${esc(app.app_id)}">▶ 启动/测试服务</button>` : ""}
+                ${isMcpCli && meta.build_script ? `<button class="more-item" data-app-act="build" data-id="${esc(app.app_id)}">🔨 重新编译构建</button>` : ""}
                 <button class="more-item" data-app-act="update" data-id="${esc(app.app_id)}">⬆️ 检查并更新版本</button>
                 <button class="more-item" data-app-act="terminal" data-id="${esc(app.app_id)}">💻 打开专属命令行终端</button>
                 ${meta.has_env_file ? `<button class="more-item" data-app-act="open_env" data-id="${esc(app.app_id)}">📝 编辑 .env 配置文件</button>` : ""}
@@ -1305,6 +1406,7 @@ function renderInstalledList() {
         </div>
         ${app.start_command ? `<div class="cmd-preview-box hidden" data-cmd-box="${esc(app.app_id)}">启动命令：${esc(app.start_command)}</div>` : ""}
         ${extGuideHtml}
+        ${mcpGuideHtml}
         ${app.runtime_logs && app.runtime_logs.length ? `<div class="runtime-log-box">${esc(app.runtime_logs.join("\n"))}</div>` : ""}
       </div>`;
     })
@@ -1353,6 +1455,43 @@ function renderInstalledList() {
         await handleTrialExtension(id);
       } else if (act === "copy_ext") {
         await copyText(btn.dataset.path || "", "已复制插件目录路径！打开 chrome://extensions 加载即可");
+      } else if (act === "build") {
+        const appObj = state.installed.find((x) => x.app_id === id);
+        const modal = $("#installModal");
+        const term = $("#installTerminal");
+        removeInstallExtraArea();
+        modal.classList.remove("hidden");
+        $("#installModalTitle").textContent = `🔨 正在编译构建：${(appObj && appObj.name) || id}`;
+        $("#installModalStep").textContent = "调用最新版 Node.js 执行构建脚本...";
+        $("#installFriendlyTitle").textContent = "正在编译项目源码，请稍候...";
+        $("#installFriendlySub").textContent = "首次编译通常需要 1~3 分钟，完成后即可按卡片教程接入 AI 客户端或终端使用。";
+        term.innerHTML = "";
+        term.classList.remove("hidden");
+        $("#installProgressFill").style.width = "10%";
+        $("#installProgressPct").textContent = "10%";
+        $("#cancelInstallBtn").classList.remove("hidden");
+        $("#goInstalledAfterBtn").classList.add("hidden");
+        $("#launchAfterInstallBtn").classList.add("hidden");
+        try {
+          const started = await api("/api/installed/build", { method: "POST", body: JSON.stringify({ app_id: id }) });
+          attachTaskStream(started.task_id, { id, name: (appObj && appObj.name) || id, install_type: "build" });
+          loadInstalled();
+        } catch (err) {
+          $("#installModalStep").textContent = "构建启动失败";
+          $("#installFriendlyTitle").textContent = "❌ 无法启动构建";
+          $("#installFriendlySub").textContent = err.message;
+          term.textContent = `[错误] ${err.message}`;
+          $("#cancelInstallBtn").classList.add("hidden");
+          toast(err.message, "error");
+        }
+      } else if (act === "copy_mcp") {
+        const appObj = state.installed.find((x) => x.app_id === id);
+        const snippet = appObj && appObj.meta && appObj.meta.mcp_config_snippet;
+        if (snippet) await copyText(snippet, "已复制 MCP 配置 JSON！粘贴到 Cursor / Claude Code / Antigravity 即可");
+      } else if (act === "copy_cli") {
+        const appObj = state.installed.find((x) => x.app_id === id);
+        const cmdTxt = appObj && appObj.meta && appObj.meta.cli_example;
+        if (cmdTxt) await copyText(cmdTxt, "已复制终端命令！点【💻 打开专属终端】粘贴回车即可");
       } else if (act === "diagnose") {
         const appObj = state.installed.find((x) => x.app_id === id);
         const cardEl = btn.closest(".installed-card");
@@ -2421,7 +2560,7 @@ document.addEventListener("click", (e) => {
   if (!/^https?:\/\//i.test(href)) return;
   if (a.target === "_blank" || !href.startsWith(window.location.origin)) {
     e.preventDefault();
-    apiPost("/api/open-url", { url: a.href }).catch(() => window.open(a.href, "_blank"));
+    api("/api/open-url", { method: "POST", body: JSON.stringify({ url: a.href }) }).catch(() => window.open(a.href, "_blank"));
   }
 });
 
@@ -2429,9 +2568,40 @@ async function init() {
   bindEvents();
   applyI18n();
   syncQuickCounts();
-  await Promise.all([loadSettings(), loadBookmarks(), loadInstalled(), loadEnv(false)]);
+  setTopLoading(true);
+  renderSkeletonGrid($("#repoGrid"), "正在连接本地服务并加载精选开源软件...", "首次进入同时在后台体检本机环境", 8);
+
+  // Fast SQLite metadata first; do NOT block first paint on slow hardware/tool detection
+  await Promise.all([loadSettings(), loadBookmarks(), loadInstalled()]);
   syncQuickCounts();
+
+  // Warm hardware/tool detection in background and silently refresh compatibility badges once ready
+  const envPromise = loadEnv(false)
+    .then(() => {
+      const anyModalOpen = $$(".modal-backdrop").some((m) => !m.classList.contains("hidden"));
+      if (state.view === "discover" && !state.searchQuery && state.period === "curated" && state.quickMode === "none" && !anyModalOpen) {
+        const qs = new URLSearchParams({
+          period: "curated",
+          category: state.category,
+          language: state.language,
+          sort: state.sort,
+          page: "1",
+          lang: state.lang,
+        });
+        api(`/api/rankings?${qs}`)
+          .then((data) => {
+            if (state.view === "discover" && !state.searchQuery && state.period === "curated" && state.quickMode === "none" && state.page === 1) {
+              state.repos = data.items || state.repos;
+              renderDiscoverFromState();
+            }
+          })
+          .catch(() => {});
+      }
+    })
+    .catch(() => {});
+
   await loadDiscover();
+  void envPromise;
 
   // Gentle auto-refresh for running app logs while viewing Installed Manager (skips when a dropdown menu is open)
   setInterval(() => {

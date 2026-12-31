@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import server
-from backend import db, github_client, installer, paths
+from backend import db, github_client, installer, paths, system_env
 
 
 class TestGitStoreCore(unittest.TestCase):
@@ -181,6 +181,150 @@ class TestGitStoreCore(unittest.TestCase):
         decoded_gbk = installer._decode_console_line(gbk_txt.encode("gbk"))
         self.assertEqual(decoded_gbk, gbk_txt)
         self.assertNotIn("\ufffd", decoded_gbk)
+
+    def test_node_auto_selects_highest_version_over_shadowed_old(self):
+        self.assertEqual(system_env._parse_version_tuple("v26.15.1"), (26, 15, 1))
+        self.assertEqual(system_env._parse_version_tuple("v14.16.1"), (14, 16, 1))
+        self.assertGreater(
+            system_env._parse_version_tuple("v26.15.1"),
+            system_env._parse_version_tuple("v14.16.1"),
+        )
+        old_node = r"C:\nvm4w\nodejs\node.exe"
+        new_node = r"C:\Program Files\nodejs\node.exe"
+
+        def fake_quick(cmd, timeout=3.0):
+            return "v14.16.1" if cmd[0] == old_node else "v26.15.1"
+
+        with mock.patch("backend.system_env._candidate_tool_paths", return_value=[old_node, new_node]), \
+             mock.patch("backend.system_env.shutil.which", return_value=old_node), \
+             mock.patch("backend.system_env._run_quick", side_effect=fake_quick):
+            res = system_env._detect_tool("node", ["-v"])
+            self.assertTrue(res["installed"])
+            self.assertEqual(res["version"], "v26.15.1")
+            self.assertEqual(res["path"], new_node)
+            self.assertIn("v14.16.1", res.get("shadowed_by", ""))
+
+    def test_winget_up_to_date_recognition(self):
+        self.assertTrue(installer._is_winget_up_to_date(2316632107, []))
+        self.assertTrue(installer._is_winget_up_to_date(1, ["找不到可用的升级。"]))
+        self.assertFalse(installer._is_winget_up_to_date(1, ["下载失败"]))
+        self.assertTrue(
+            any("最新" in f["title"] for f in installer.diagnose_log("返回码 2316632107 找不到可用的升级")["findings"])
+        )
+
+    def test_resolve_app_cwd_preserves_project_dir_for_node_and_venv(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            sub = root / "sub"
+            sub.mkdir()
+            exe_in_sub = sub / "app.exe"
+            exe_in_sub.write_bytes(b"MZ")
+
+            ext_dir = Path(tempfile.gettempdir())
+            # git_node with external npm.cmd must keep install_dir as cwd
+            node_app = {
+                "install_type": "git_node",
+                "install_dir": str(root),
+                "meta": {"work_dir": str(root)},
+            }
+            self.assertEqual(
+                installer._resolve_app_cwd(node_app, f'"{ext_dir / "npm.cmd"}" start'),
+                str(root),
+            )
+            # git_python_venv must keep install_dir as cwd
+            py_app = {
+                "install_type": "git_python_venv",
+                "install_dir": str(root),
+                "meta": {"work_dir": str(root)},
+            }
+            self.assertEqual(
+                installer._resolve_app_cwd(py_app, f'"{exe_in_sub}" main.py'),
+                str(root),
+            )
+            # release_binary inside install_dir/sub/app.exe must switch cwd to sub
+            bin_app = {
+                "install_type": "release_binary",
+                "install_dir": str(root),
+                "meta": {"work_dir": str(root)},
+            }
+            self.assertEqual(
+                installer._resolve_app_cwd(bin_app, f'"{exe_in_sub}"'),
+                str(sub),
+            )
+
+    def test_diagnose_log_no_false_positive_on_2026_timestamp(self):
+        log = (
+            "npm error code ENOENT\n"
+            "npm error path C:\\Program Files\\nodejs\\package.json\n"
+            "npm error A complete log of this run can be found in: "
+            "C:\\Users\\zj\\AppData\\Local\\npm-cache\\_logs\\2026-12-31T07_00_55_702Z-debug-0.log"
+        )
+        findings = installer.diagnose_log(log)["findings"]
+        self.assertFalse(any("Node.js 版本过旧" in f["title"] for f in findings))
+        self.assertTrue(any("package.json" in f["title"] for f in findings))
+
+    def test_inspect_node_mcp_meta_and_diagnose_build(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            pkg = {
+                "name": "rea-agents",
+                "mcpName": "io.github.morluto/rea",
+                "bin": {"rea": "scripts/rea.mjs"},
+                "scripts": {"start": "node scripts/rea.mjs mcp", "build:cached": "echo build"},
+            }
+            (root / "package.json").write_text(json.dumps(pkg), encoding="utf-8")
+            meta = installer._inspect_node_project_meta(
+                root, "rea", {"tools": {"node": {"path": r"C:\Program Files\nodejs\node.exe"}}}
+            )
+            self.assertEqual(meta.get("app_kind"), "mcp_cli")
+            self.assertTrue(meta.get("needs_build"))
+            self.assertEqual(meta.get("build_script"), "build:cached")
+            parsed_cfg = json.loads(meta.get("mcp_config_snippet", "{}"))
+            self.assertIn("mcpServers", parsed_cfg)
+            self.assertIn("rea", parsed_cfg["mcpServers"])
+
+        msg = "REA's compiled runtime is missing. Run `npm ci && npm run build:cached` to build REA"
+        findings = installer.diagnose_log(msg)["findings"]
+        self.assertTrue(any("编译构建" in f["title"] for f in findings))
+        self.assertFalse(any("压缩包选错" in f["title"] for f in findings))
+
+    def test_npm_prebuilt_sandbox_meta_and_nvmrc_diagnose(self):
+        self.assertEqual(
+            installer._is_publishable_npm_cli({"name": "rea-agents", "bin": {"rea": "scripts/rea.mjs"}}),
+            "rea-agents",
+        )
+        self.assertIsNone(
+            installer._is_publishable_npm_cli({"name": "priv-tool", "private": True, "bin": {"p": "cli.js"}})
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / "package.json").write_text(
+                json.dumps({"name": "gitstore-sandbox", "private": True, "dependencies": {"rea-agents": "^7.2.0"}}),
+                encoding="utf-8",
+            )
+            pkg_dir = root / "node_modules" / "rea-agents"
+            pkg_dir.mkdir(parents=True)
+            (pkg_dir / "package.json").write_text(
+                json.dumps({
+                    "name": "rea-agents",
+                    "version": "7.2.0",
+                    "mcpName": "io.github.morluto/rea",
+                    "bin": {"rea": "scripts/rea.mjs"},
+                    "scripts": {"start": "node scripts/rea.mjs mcp"},
+                }),
+                encoding="utf-8",
+            )
+            meta = installer._inspect_node_project_meta(
+                root, "rea", {"tools": {"node": {"path": r"C:\Program Files\nodejs\node.exe"}}}
+            )
+            self.assertTrue(meta.get("is_prebuilt_npm"))
+            self.assertFalse(meta.get("needs_build"))
+            self.assertEqual(meta.get("app_kind"), "mcp_cli")
+            cfg = json.loads(meta.get("mcp_config_snippet", "{}"))
+            self.assertIn("node_modules", cfg["mcpServers"]["rea"]["args"][0])
+
+        nvmrc_log = "This REA source loader requires the Node.js version pinned in .nvmrc; run nvm use"
+        self.assertTrue(any(".nvmrc" in f["title"] for f in installer.diagnose_log(nvmrc_log)["findings"]))
 
     def test_paths_dev_and_frozen(self):
         repo_root = Path(__file__).resolve().parent.parent
