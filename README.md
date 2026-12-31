@@ -1,34 +1,124 @@
 # GitStore · 开源一键装
 
-把 GitHub 变成像 App Store 一样简单好用的开源软件商店：支持全站搜索、日/周/月热门排行榜、智能分析任意仓库安装方式、独立沙箱一键傻瓜式安装、可视化配置、一键彻底卸载与高清安利海报生成。
+把 GitHub 变成像 App Store 一样简单好用的开源软件商店：支持全站搜索、日/周/月热门排行榜、多语言自动翻译、智能识别安装方式、独立目录/虚拟环境一键安装、应用统一管理、安利海报生成与原生桌面客户端（可打包为免装 Python 的 Windows `.exe`）。
 
-## 核心亮点
+## 核心功能
 
-- **零依赖秒启动**：纯 Python 3 标准库后端 + 零构建现代 Web 界面，无需安装复杂 Node 打包环境。
-- **五大实时榜单 + 全站搜索**：官方精选一键装、今日飙升日榜、本周热门周榜、本月趋势月榜、GitHub 历史总榜；支持中文场景搜索（如“AI绘图”、“PDF”、“网盘”）以及直接粘贴任意 `https://github.com/owner/repo` 链接秒级解析。
-- **独立沙箱一键安装**：自动创建隔离的 Python `.venv` / 独立目录，绝不污染系统全局环境；支持 SSE 实时流式安装终端、进度条和中途取消。
-- **一键导出傻瓜脚本**：任意仓库均可下载开箱即用的 Windows `.bat` / macOS & Linux `.sh` 安装脚本，方便发给朋友双击安装。
-- **内置国内加速开关**：一键开启/关闭 GitHub 代理镜像、PyPI 清华源、npm 淘宝源，失败时自动回退官方直连。
-- **本机硬件与环境体检仪**：自动识别 OS、CPU、内存、GPU/显存与 Git/Python/Node/Docker/Winget 状态，并在每个项目卡片上给出本机兼容性提示。
-- **推广运营利器**：内置 HTML5 Canvas 高清安利海报生成器（支持小红书 3:4 竖版与 16:9 横版、4 套渐变主题）、装机专题合集、安装成功率打卡与官方配方催更榜。
+### 1. 发现、榜单与精选库
+- **68 款官方验证精选应用 × 10 大分类**：AI 大模型（8）、效率办公（8）、自托管服务（7）、影音媒体（7）、设计图像（6）、开发神器（12）、系统工具（6）、网络下载（5）、浏览器插件（4）、隐私安全（5）。
+- **五大实时榜单**：官方精选一键装、今日飙升日榜、本周热门周榜、本月趋势月榜、GitHub 历史总榜，支持分页与按 Star / 更新时间 / Fork 排序。
+- **8 套场景装机合集**：开箱即用的一站式推荐组合，支持一键收藏或加入批量安装队列。
+- **中文场景搜索与链接直达**：输入中文意图（如“AI绘图”、“截图”、“远程”、“视频下载”）即可自动匹配全球仓库；也可直接粘贴任意 `https://github.com/owner/repo` 链接秒级解析安装方案。
+
+### 2. 全类型智能识别与向导式安装
+- **Release 预编译包（OS + CPU 架构硬过滤）**：按当前操作系统与 CPU 架构（`AMD64` / `x86_64` / `ARM64`）及词边界规则打分过滤，杜绝 `AMD64` 电脑误下 `ARM64` 包（如 `PowerToysUserSetup` 与 `suse` 子串误伤问题），优先选择完整 `.zip` 包而非缺失资源目录的裸 `.exe`。
+- **多形态自动适配**：
+  - 绿色免装软件 / 官方安装器 / Winget
+  - Python 源码与包（独立 `.venv` 虚拟环境，绝不污染系统全局环境）
+  - Node.js 项目 / Docker 与 Docker Compose
+  - 浏览器扩展（自动定位 `manifest.json`、支持 `--load-extension` 独立试用窗口与官方商店直达）
+  - VS Code 扩展（`.vsix` 自动调用 `code --install-extension` 装入编辑器）
+  - 油猴脚本（`.user.js`）
+- **SSE 实时流式安装终端**：实时进度条、步骤状态、日志输出与中途取消；一键导出开箱即用的 Windows `.bat` / macOS & Linux `.sh` 傻瓜安装脚本。
+
+### 3. 安全与可靠性设计
+- **官方直连 SHA256 校验**：使用国内加速镜像下载完成后，优先比对 GitHub 官方直连校验值，发现篡改或不一致时自动删除文件并中止安装。
+- **本地防跨站 CSRF 保护**：每次启动随机生成 `SESSION_TOKEN` 并注入页面，所有 `POST` 写接口强校验 `X-GitStore-Token` 与同源 `Origin` / `Referer`，静态与 API 响应均附带 `X-Frame-Options: DENY` 和 `X-Content-Type-Options: nosniff`。
+- **智能容错与跨平台路径自愈**：
+  - 默认安装根目录自动适配当前系统用户目录（`~/GitStoreApps`），自动修复跨电脑/无效盘符路径；
+  - Web 应用自动检测端口冲突并切换至空闲端口；
+  - 国内镜像源（GitHub 代理、PyPI 清华源、npm 淘宝源）支持一键切换，失败时自动回退官方直连；
+  - GitHub 匿名 API 触发限流（403）时，自动启用无频率限制的 Releases 页面解析回退。
+- **真实隔离边界说明**：绿色压缩包与 Python `.venv` 严格隔离在独立目录中；Winget 与系统级安装器会按系统标准路径安装，卸载时自动调用对应的 `winget uninstall` / `docker rm -f` / `docker compose down` 清理。
+
+### 4. 多语言自动翻译
+- 支持 **简体中文、繁体中文、English、日本語、한국어** 实时切换。
+- 内置批量翻译（Google Translate + MyMemory 回退，可选配置 OpenAI 兼容大模型）与 SQLite 永久缓存，支持一键翻译长文 README。
+
+### 5. 小白与资深玩家兼顾的效率工具
+- **「仅看本机可直接安装」过滤 & 硬件环境体检仪**：自动识别 OS、CPU 架构、内存、物理 GPU/显存（过滤虚拟显卡）、Chrome/Edge 及 `git` / `python` / `node` / `docker` / `winget` / `vscode` / `ffmpeg` 状态，缺失依赖支持通过 Winget 一键补齐。
+- **横向 PK 对比 / 快捷收藏 / 最近浏览**：多项目并排对比星标、健康度、安装方式与兼容性。
+- **装机清单 JSON 导入导出 & 批量安装队列**：服务端持久化批量任务队列，支持失败自动重试与中途取消。
+- **已安装应用统一管理**：一键启动 / 停止 / 全部停止、进程 PID 跨重启找回、一键检查新版更新、创建桌面快捷方式、打开预激活专属终端、可视化打开 `.env` 配置。
+- **GBK / UTF-8 自动解码日志与智能报错诊断**：兼容 Windows 中文系统原生报错编码，自动识别架构不匹配、端口占用、缺模块、Node 版本过旧、网络超时、缺 VC++ 运行库及缺配套资源文件夹等问题并给出修复建议。
+- **推广与体验**：HTML5 Canvas 高清安利海报生成器（3:4 竖版 / 16:9 横版）、深色 / 浅色主题切换、全局快捷键（`/` 搜索、`Esc` 关闭）。
+
+---
 
 ## 快速启动
 
 ### 方式一：桌面客户端模式（推荐，原生窗口无黑框）
-- **Windows 用户**：双击 `start_gui.bat`，或命令行运行：
-  ```bash
-  python desktop.py
-  ```
-- **打包为独立 Windows `.exe`（分发给他人免装 Python）**：双击运行 `build_exe.bat`，打包完成后直接运行 `dist\GitStore\GitStore.exe`（打包版运行时数据自动保存在 `%LOCALAPPDATA%\GitStore`，不会写入安装目录）。
+1. 首次运行先安装桌面依赖：
+   ```bash
+   pip install -r requirements-desktop.txt
+   ```
+2. **Windows 用户**双击 `start_gui.bat`，或命令行运行：
+   ```bash
+   python desktop.py
+   ```
+   - 使用 `pywebview`（Windows Edge WebView2）渲染原生窗口，自动选择空闲端口并持久化 WebView 数据；
+   - 外部链接自动交由系统默认浏览器打开，关闭窗口自动停止后台服务；
+   - 如未安装 `pywebview`，会自动回退到默认浏览器模式。
 
-### 方式二：浏览器模式
-- **Windows 用户**：直接双击 `start.bat`，或命令行运行：
+### 方式二：打包为独立 Windows `.exe`（分发免装 Python）
+- 双击运行 `build_exe.bat`，打包完成后生成 `dist\GitStore\GitStore.exe`（可整目录压缩分发给他人，对方无需安装 Python）。
+- 打包版采用只读资源与可写数据分离设计：静态资源与 `recipes.json` 来自安装包，运行时数据库、缓存与 WebView 存储自动保存在 `%LOCALAPPDATA%\GitStore`。
+
+### 方式三：零依赖浏览器模式
+后端仅依赖 Python 3 标准库，前端零构建：
+- **Windows**：双击 `start.bat`，或运行：
   ```bash
   python server.py --port 8765 --open
   ```
-- **macOS / Linux 用户**：运行 `./start.sh` 或：
+- **macOS / Linux**：运行 `./start.sh`，或：
   ```bash
   python3 server.py --port 8765 --open
   ```
-
 启动后访问 `http://127.0.0.1:8765` 即可使用。
+
+---
+
+## 项目结构
+
+```text
+.
+├── desktop.py                 # 原生桌面 GUI 启动器（pywebview + 自动空闲端口 + --smoke-test 自检）
+├── server.py                  # 零依赖 Python HTTP/SSE 后端服务与防 CSRF 鉴权
+├── backend/
+│   ├── paths.py               # 源码/PyInstaller 打包双模式路径与本机 Python 探测
+│   ├── db.py                  # SQLite 持久化、跨平台安装根目录自愈
+│   ├── github_client.py       # 榜单、搜索、OS/CPU 架构硬过滤选包与智能分类
+│   ├── installer.py           # 多策略安装、SHA256 校验、批量队列、进程与日志管理、报错诊断
+│   ├── system_env.py          # 硬件与开发工具体检、本机兼容性评估
+│   └── translator.py          # 多语言自动批量翻译与缓存
+├── static/                    # 零构建前端 SPA（index.html / css / js）
+├── data/
+│   └── recipes.json           # 68 款官方验证精选应用配方
+├── scripts/make_icon.py       # 生成多尺寸应用图标
+├── assets/gitstore.ico        # Windows 应用图标
+├── tests/test_core.py         # 核心单元测试
+├── requirements-desktop.txt   # 桌面端与打包依赖（pywebview / pyinstaller）
+├── gitstore.spec              # PyInstaller 打包配置
+├── build_exe.bat              # 一键打包独立 Windows .exe
+├── start_gui.bat              # Windows 桌面客户端无黑框启动
+├── start.bat                  # Windows 浏览器模式启动
+└── start.sh                   # macOS / Linux 浏览器模式启动
+```
+
+---
+
+## 开发与测试
+
+```bash
+# 运行核心单元测试（10 项：CSRF、路径自愈、打包路径隔离、架构硬过滤、GBK/UTF-8 解码、SHA256、端口探测、诊断规则等）
+python -m unittest discover -s tests -v
+
+# 桌面端无界面自检（打包后同样支持 GitStore.exe --smoke-test --smoke-out report.json）
+python desktop.py --smoke-test
+```
+
+---
+
+## 免责声明
+
+GitStore 为开源软件发现与本地辅助安装工具，所有软件与源码均来源于第三方 GitHub 仓库。尽管已内置官方直连 SHA256 校验（若仓库提供校验文件）与本地防 CSRF 保护，但在运行任何第三方软件或系统级安装程序前，请自行确认项目来源与安全风险。
